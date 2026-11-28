@@ -22,7 +22,7 @@ Extract contract-only validation into a private helper. Use it on the injected-d
 ## Contracts
 
 - Preserve `verify_ftdi_plugin(plugin: LoadedPlugin) -> FtdiContract`. CLI serve, discovery and default-driver connections keep contract validation before the backend preflight. Missing or broken backend imports retain the `RuntimeError` prefix `live_provider_backend_missing:` and the `benchweave-sdk[server]` install hint.
-- The private validator takes a `LoadedPlugin` and returns the same `FtdiContract`, with the same pin, feature, grammar, limits and executor checks. Injected-driver connections validate the current `session.plugin` on every connection before resolving the endpoint or calling the factory. Use the same explicit factory-presence check for opener selection, validation and the rehearsal marker.
+- The private validator takes a `LoadedPlugin` and returns the same `FtdiContract`, with the same pin, feature, grammar, limits and executor checks. Injected-driver connections validate the current `session.plugin` on every connection before resolving the endpoint or calling the factory. Use the same explicit factory-presence check for opener selection and validation. On a live FTDI CLI serve, the full rehearsal marker returns independently of factory presence: the web banner row, `host_info.rehearsal`, and the scripted-driver capture stamp. The stamp therefore also labels captures from real hardware as scripted on that path (Accepted per owner ruling 2026-11-29, item 87).
 - Render `benchweave-sdk=={{ sdk_version }}` in the provider test extra. Base and UI keep their current test extras. Generated CI continues to use `uv sync --extra test`.
 
 ## Implementation and acceptance
