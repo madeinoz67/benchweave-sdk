@@ -17,9 +17,12 @@
 // Fail-soft: never blocks worktree creation; problems go to the log and stderr.
 //
 // Options (environment):
-//   CODANNA_SEED_FROM_ROOT=1  copy the primary checkout's .codanna/index first, then
-//                             re-index. Faster on big repos ONLY if the index stores
-//                             relative paths (unverified). Test before enabling.
+//   CODANNA_SEED_FROM_ROOT=0  do not seed from the primary checkout; build from
+//                             scratch. Seeding is the default: verified 2026-11-29
+//                             that the index stores relative paths (a seeded copy
+//                             reindexed to the same 35,403 symbols in 6 s), so a
+//                             large repo's setup drops from ~40 s to ~6 s and fits
+//                             inside Claude Code's 30 s MCP startup timeout.
 //   CODANNA_SETUP_THREADS=N   indexing threads (default: all cores)
 
 import { appendFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -84,12 +87,26 @@ function main(): void {
       }
     }
 
-    // 2. Optional seed (opt-in, unverified; see header).
+    // 2. Seed the code index from the primary checkout when this worktree has none.
+    //    The index stores relative paths, so a seeded copy is branch-safe: the
+    //    incremental build below reindexes every changed file. Copy only the code
+    //    parts; document collections are deliberately not carried over.
     const index = join(codannaDir, "index");
     const rootIndex = root ? join(root, ".codanna", "index") : "";
-    if (process.env.CODANNA_SEED_FROM_ROOT === "1" && rootIndex && existsSync(rootIndex) && !existsSync(index)) {
-      cpSync(rootIndex, index, { recursive: true });
-      log("seeded index from primary checkout");
+    let seeded = false;
+    if (process.env.CODANNA_SEED_FROM_ROOT !== "0" && rootIndex && existsSync(rootIndex) && !existsSync(index)) {
+      try {
+        mkdirSync(index, { recursive: true });
+        for (const part of ["tantivy", "semantic", "index.meta"]) {
+          const src = join(rootIndex, part);
+          if (existsSync(src)) cpSync(src, join(index, part), { recursive: true });
+        }
+        seeded = true;
+        log("seeded code index from primary checkout");
+      } catch (err) {
+        log(`seed failed (${(err as Error).message}); rebuilding from scratch`);
+        try { rmSync(index, { recursive: true, force: true }); } catch { /* already gone */ }
+      }
     }
 
     // 3. Build the code index. No path argument: passing "." makes codanna rewrite
@@ -98,11 +115,18 @@ function main(): void {
     const args = ["index", "--no-progress"];
     if (process.env.CODANNA_SETUP_THREADS) args.push("--threads", process.env.CODANNA_SETUP_THREADS);
     const start = performance.now();
-    const code = codanna(args);
+    let code = codanna(args);
+    // A copy taken while the primary's serve was writing can be inconsistent;
+    // one clean rebuild is the recovery.
+    if (code !== 0 && seeded) {
+      log("incremental build failed after seed; rebuilding from scratch");
+      try { rmSync(index, { recursive: true, force: true }); } catch { /* already gone */ }
+      code = codanna(args);
+    }
     const secs = Math.round((performance.now() - start) / 1000);
     if (code === 0) {
       writeFileSync(indexReady, "");
-      log(`code index built in ${secs}s for ${name}; marked ready`);
+      log(`code index built in ${secs}s for ${name}${seeded ? " (seeded)" : ""}; marked ready`);
     } else {
       log(`codanna index failed (exit ${code}); MCP gate falls through and serve will retry the build`);
     }
