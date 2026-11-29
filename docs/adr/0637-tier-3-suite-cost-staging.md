@@ -64,3 +64,7 @@ Repeated identical render cost becomes one real render plus cheap writable copie
 ## Rollback
 
 Remove the affected rollout family's stage fixture and copier, then restore its call sites to the default `create_project` path. Re-run that family's node, sabotage, and JUnit comparisons plus the Windows lane. Keep the merged `test_classref_render_arms.py` pilot and the existing 25-minute timeout policy unless their own evidence fails. No data, schema, dependency, or production rollback is required.
+
+## Evidence correction (2026-11-29)
+
+The Windows figures of 663 s p50 and 815 s p90 above combine four execution counts and are withdrawn as an AC-1 baseline. The 826 s pilot observation is a single run. The [accepted AC-1 record](https://github.com/madeinoz67/benchweave/issues/637#issuecomment-7251986382) uses the same CI selection and 3,269 executions per run. The three pre-rollout main runs have p50 798 s and p90 860 s. The single post-rollout main run took 664 s, so both sample percentiles equal 664 s at n=1. This comparison establishes no timing improvement. The combined four-run p50 of 731 s mixes rollout states and is descriptive only.
