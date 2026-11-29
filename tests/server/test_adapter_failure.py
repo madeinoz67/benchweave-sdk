@@ -6,10 +6,12 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from helpers_render_stage import RenderStage
 
 from benchweave_sdk_server.cli import _build_seam
 from benchweave_sdk_server.seam import StandaloneSeam
@@ -18,6 +20,36 @@ from benchweave_sdk_server.session import PluginSession, load_plugin_project
 from benchweave_sdk_server.web import build_app
 
 DEV = "example_device"
+
+# --- shared scaffold stage (issue #637, tier-3 rollout) ----------------------
+#
+# Every ``example_plugin`` arm in this module renders the SAME scaffold key
+# (``with_ui=False``, default provider transport), and two fresh renders of
+# that key were measured byte-identical over the whole tree (probe recorded
+# in the #637 rollout report). The module therefore renders the key ONCE into
+# an immutable, module-scoped stage with the real ``create_project`` and
+# gives every arm a writable copy; the arms mutate only their own copy. The
+# five ``probe_*`` packages stay on the real ``create_project``: a key one
+# test renders gets no stage, because one render plus one copy saves nothing.
+# The stage root is module-scoped, so ``-n auto`` workers each build one
+# stage of their own. See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("adapter-failure-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
+
+
+def _scaffold_from_stage(destination: Path, package: str) -> None:
+    """The scaffold seam: a writable per-arm copy of the staged render."""
+    _STAGE.copy_to(destination, package)
 
 
 def _broken_entry_point(project: Path, entry_point: str, package: str = "example_plugin") -> None:
@@ -29,10 +61,9 @@ def _broken_entry_point(project: Path, entry_point: str, package: str = "example
 
 def _import_broken_project(tmp_path: Path) -> Path:
     """A scaffold whose entry point names a module that does not exist."""
-    from benchweave_sdk.scaffold import create_project
 
     project = tmp_path / "broken-import"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     _broken_entry_point(project, "example_plugin.absent:create_plugin")
     return project
 
@@ -40,10 +71,9 @@ def _import_broken_project(tmp_path: Path) -> Path:
 def _malformed_project(tmp_path: Path) -> Path:
     """A scaffold whose entry point string does not name a factory inside
     the plugin package."""
-    from benchweave_sdk.scaffold import create_project
 
     project = tmp_path / "malformed-entry"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     _broken_entry_point(project, "other_package.adapter:create_plugin")
     return project
 
@@ -58,10 +88,9 @@ def _package_root_project(tmp_path: Path) -> Path:
     rather than assumed from the template, so the host's module rule is the
     only variable under test.
     """
-    from benchweave_sdk.scaffold import create_project
 
     project = tmp_path / "root-entry"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     (project / "src" / "example_plugin" / "__init__.py").write_text(
         "from .adapter import create_plugin\n"
     )
@@ -114,10 +143,9 @@ def test_a_module_sharing_the_package_name_prefix_still_degrades(tmp_path: Path)
     """The hole a bare ``startswith(package)`` would open: a sibling module
     whose name merely begins with the package name is OUTSIDE the package
     and stays a malformed entry point."""
-    from benchweave_sdk.scaffold import create_project
 
     project = tmp_path / "prefix-sibling"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     _broken_entry_point(project, "example_plugin_extra.adapter:create_plugin")
     plugin = load_plugin_project(project)
     assert plugin.adapter_factory is None
@@ -143,10 +171,9 @@ def test_a_package_named_for_a_frozen_stdlib_module_degrades(tmp_path: Path) -> 
     factory resolves to the builtin ``putenv``. The loader must judge where the
     imported bytes came from, not what the entry point spelled.
     """
-    from benchweave_sdk.scaffold import create_project
 
     project = tmp_path / "frozen-stdlib-shadow"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     (project / "src" / "example_plugin").rename(project / "src" / "os")
     _broken_entry_point(project, "os:putenv", package="os")
     host_os = sys.modules["os"]
@@ -173,10 +200,9 @@ def test_a_namespace_only_package_shadowed_by_an_installed_distribution_degrades
     on ``sys.path``, so ``shadow_dist:get`` resolves the INSTALLED
     distribution's bytes while the entry point names the local directory.
     """
-    from benchweave_sdk.scaffold import create_project
 
     project = tmp_path / "namespace-shadow"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     (project / "src" / "example_plugin").rename(project / "src" / "shadow_dist")
     (project / "src" / "shadow_dist" / "__init__.py").unlink()
     _broken_entry_point(project, "shadow_dist:get", package="shadow_dist")
@@ -205,12 +231,11 @@ def test_a_second_project_does_not_resolve_the_first_projects_adapter(
     one's regular package, so project two would serve the FIRST project's
     adapter bytes with no diagnostic.
     """
-    from benchweave_sdk.scaffold import create_project
 
     first = tmp_path / "project-one"
-    create_project(first, "example_plugin")
+    _scaffold_from_stage(first, "example_plugin")
     second = tmp_path / "project-two"
-    create_project(second, "example_plugin")
+    _scaffold_from_stage(second, "example_plugin")
     (second / "src" / "example_plugin" / "__init__.py").unlink()
 
     first_plugin = load_plugin_project(first)
@@ -227,10 +252,9 @@ def test_the_legitimate_package_root_and_beneath_forms_still_load(tmp_path: Path
     """The provenance rule must not reject the two shapes the descriptor
     schema admits: the package itself (``<package>:create_plugin``) and a
     module beneath it (the template's ``<package>.adapter:create_plugin``)."""
-    from benchweave_sdk.scaffold import create_project
 
     beneath = tmp_path / "beneath-entry"
-    create_project(beneath, "example_plugin")
+    _scaffold_from_stage(beneath, "example_plugin")
     beneath_plugin = load_plugin_project(beneath)
     assert beneath_plugin.load_diagnostic is None
     assert callable(beneath_plugin.adapter_factory)
@@ -255,11 +279,10 @@ def test_an_entry_point_without_a_factory_still_refuses(
     descriptor schema's entry-point pattern refuses it before the loader's
     module rule runs. The package-root acceptance must not turn a malformed
     string into a load."""
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.session import PluginLoadError
 
     project = tmp_path / "missing-factory"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     _broken_entry_point(project, entry_point)
     with pytest.raises(PluginLoadError, match="standalone_plugin_invalid:"):
         load_plugin_project(project)
@@ -269,11 +292,10 @@ def test_document_failures_still_refuse_startup(tmp_path: Path) -> None:
     """SW-05 unchanged (the SRF-2/R-10 arm): an invalid presentation is a
     DOCUMENT failure — the loader refuses, nothing degrades."""
     from benchweave_sdk.presentation import create_ui_resources
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.session import PluginLoadError
 
     project = tmp_path / "bad-presentation"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     create_ui_resources(project, "example_plugin")
     manifest = project / "src" / "example_plugin" / "ui" / "manifest.json"
     document = json.loads(manifest.read_text())
@@ -295,11 +317,10 @@ def test_check_ui_and_the_host_loader_agree_on_document_failures(tmp_path: Path)
 
     from benchweave_sdk.cli import cli as sdk_cli
     from benchweave_sdk.presentation import create_ui_resources
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.session import PluginLoadError, load_plugin_project
 
     project = tmp_path / "disagreement-probe"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     create_ui_resources(project, "example_plugin")
     package = project / "src" / "example_plugin"
     manifest = package / "ui" / "manifest.json"
@@ -686,10 +707,9 @@ def test_an_underivable_scenario_script_answers_typed_not_ready(
     be represented in the ASCII line protocol (a comma) makes the script
     build raise INSIDE the connect-time services factory — a typed refusal,
     never a bare 500."""
-    from benchweave_sdk.scaffold import create_project
 
     project = tmp_path / "comma-enum"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     descriptor = project / "src" / "example_plugin" / "descriptor.json"
     document = json.loads(descriptor.read_text())
     document["parameters"][0]["type"] = "enum"
