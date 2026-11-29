@@ -5,6 +5,7 @@ scaffold's own; the class documents ride on top)."""
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ def build_classref_project(
     descriptor_fixture: str = "descriptor-f1.json",
     *,
     profile_id: str = "otdp.logic_analyser/1.0.0",
+    scaffold: Callable[..., object] = create_project,
 ) -> tuple[Path, Any]:
     """Scaffold a synthetic plugin, swap in the class descriptor and the
     derived documents, return (project, derived).
@@ -26,8 +28,16 @@ def build_classref_project(
     that declares read-only parameters (the readings classes) additionally
     installs the readings adapter module and its own vectors script so the
     connected render reads every declared parameter. The founding pair
-    stays the default so the existing arms' behaviour is byte-identical."""
-    create_project(destination, "veridian_classref_plugin", with_ui=False)
+    stays the default so the existing arms' behaviour is byte-identical.
+
+    ``scaffold`` is the #637 tier-3 seam: the function that produces the
+    rendered project tree at ``destination``. The default is the real
+    per-test Copier render (``create_project``) and every module keeps it;
+    a family piloting shared content-keyed setup passes a copier of its
+    own immutable stage instead. The swap-in fixtures below always land
+    on the tree the scaffold produced, so the two paths are
+    indistinguishable to every assertion downstream."""
+    scaffold(destination, "veridian_classref_plugin", with_ui=False)
     package = destination / "src" / "veridian_classref_plugin"
     fixture_dir = Path(__file__).parent / "fixtures" / "classref"
     descriptor_raw = (fixture_dir / descriptor_fixture).read_bytes()

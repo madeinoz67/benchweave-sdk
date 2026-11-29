@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,7 @@ from benchweave_sdk.classref import find_reference
 from benchweave_sdk.classref_gate import census, verify_ui
 from benchweave_sdk.classref_gate_render import render_pages
 from benchweave_sdk.presentation import validate_presentation
+from benchweave_sdk.scaffold import create_project
 from benchweave_sdk.served import active_version
 
 FIXTURES = Path(__file__).parent / "fixtures" / "classref"
@@ -74,6 +77,68 @@ FAMILY = _active_family()
 #: in the corpus reds the equality and owes its own arm family).
 FAMILY_SIZE = 8
 
+# --- shared scaffold stage (issue #637, tier-3 pilot) -------------------------
+#
+# This family stages the SAME Copier render for every arm: the scaffold
+# key (package ``veridian_classref_plugin``, ``with_ui=False``, default
+# provider transport) is fixed module-wide, and ``create_project``'s
+# rendered bytes are a pure function of that key plus the SDK/OTDP
+# versions and the repository's committed template bytes — all constant
+# for one run. The module therefore renders the key ONCE into an
+# immutable stage (the real Copier run_copy, untouched) and hands every
+# arm a writable copy; the per-class fixture swaps that make each arm its
+# own scenario land on the copy, never on the stage. Nothing here touches
+# Copier's update lane (tests/test_scaffold_update.py) or the R-2
+# byte-parity lane (tests/test_scaffold_copier.py) — both keep a fresh
+# real render per test — and no arm in this module asserts a
+# process-boundary property of the scaffold. The stage root is
+# module-scoped, so ``-n auto`` workers each build one stage of their own.
+
+_STAGE_ROOT: Path | None = None
+_RENDER_STAGES: dict[tuple[str, bool, bool], Path] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    global _STAGE_ROOT
+    _STAGE_ROOT = tmp_path_factory.mktemp("render-arms-stage")
+    yield
+    _STAGE_ROOT = None
+    _RENDER_STAGES.clear()
+
+
+def _shared_render(
+    package: str, *, with_ui: bool = False, provider_transport: bool = False
+) -> Path:
+    """The one immutable Copier render for this key (see the module note).
+
+    Built with the real ``create_project`` on first use; later calls get
+    the same tree. The stage is never written after construction — the
+    write-guard's tmp scope and the per-test copies below make the
+    sharing safe the same way the #637 tranche-1 scaffold-update stages
+    are."""
+    assert _STAGE_ROOT is not None, "module fixture missing"
+    key = (package, with_ui, provider_transport)
+    stage = _RENDER_STAGES.get(key)
+    if stage is None:
+        stage = _STAGE_ROOT / f"{package}-ui{int(with_ui)}-pt{int(provider_transport)}"
+        create_project(stage, package, with_ui=with_ui, provider_transport=provider_transport)
+        _RENDER_STAGES[key] = stage
+    return stage
+
+
+def _scaffold_from_stage(destination: Path, package: str, **render_kwargs: object) -> None:
+    """The ``build_classref_project`` scaffold seam: a writable per-test
+    copy of the staged render, byte-identical to a fresh render of the
+    same key (``shutil.copytree`` preserves content, modes and mtimes)."""
+    with_ui = bool(render_kwargs.get("with_ui", False))
+    provider_transport = bool(render_kwargs.get("provider_transport", False))
+    shutil.copytree(
+        _shared_render(package, with_ui=with_ui, provider_transport=provider_transport),
+        destination,
+    )
+
 
 def _raw(document: dict[str, Any]) -> bytes:
     return (json.dumps(document, indent=2) + "\n").encode()
@@ -89,7 +154,7 @@ def _build(profile_id: str, destination: Path) -> tuple[Path, Any]:
         else f"descriptor-{slug}.json"
     )
     project, derived = build_classref_project(
-        destination, fixture, profile_id=profile_id
+        destination, fixture, profile_id=profile_id, scaffold=_scaffold_from_stage
     )
     return project, derived
 
@@ -495,7 +560,10 @@ def _m400_project(destination: Path) -> tuple[Path, Any]:
     from helpers_classref import build_classref_project
 
     project, derived = build_classref_project(
-        destination, "descriptor-m400.json", profile_id="otdp.daq/1.0.0"
+        destination,
+        "descriptor-m400.json",
+        profile_id="otdp.daq/1.0.0",
+        scaffold=_scaffold_from_stage,
     )
     package = next((project / "src").iterdir())
     for pin in (
