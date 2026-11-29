@@ -16,13 +16,14 @@ changes proceed without it.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from helpers_render_stage import RenderStage
 
 from benchweave_sdk.presentation import create_ui_resources
-from benchweave_sdk.scaffold import create_project
 from benchweave_sdk_server import authoring
 from benchweave_sdk_server.errors import SeamError
 from benchweave_sdk_server.scenarios import ScenarioSelection, scenario_session
@@ -33,10 +34,40 @@ from benchweave_sdk_server.web import build_app
 
 DEV = {"device_id": "example_device"}
 
+# --- shared scaffold stage (issue #637, tier-3 rollout) ----------------------
+#
+# Every arm in this module renders the SAME scaffold key (package
+# ``example_plugin``, ``with_ui=False``, default provider transport), and
+# two fresh renders of that key were measured byte-identical over the whole
+# tree (probe recorded in the #637 rollout report). The module therefore
+# renders the key ONCE into an immutable, module-scoped stage with the real
+# ``create_project`` and gives every test a writable copy; the UI resources
+# are then derived per test on that copy. The stage is never written after
+# construction, so a test that edits its project edits only its own tree.
+# The stage root is module-scoped, so ``-n auto`` workers each build one
+# stage of their own. See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("reload-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
+
+
+def _scaffold_from_stage(destination: Path, package: str) -> None:
+    """The scaffold seam: a writable per-test copy of the staged render."""
+    _STAGE.copy_to(destination, package)
+
 
 def _project(tmp_path: Path) -> Path:
     project = tmp_path / "starter"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     create_ui_resources(project, "example_plugin")
     return project
 
