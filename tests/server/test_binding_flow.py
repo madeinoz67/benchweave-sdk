@@ -15,17 +15,46 @@ import json
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers_render_stage import RenderStage
 
 from benchweave_sdk_server.binding import BindingStore
 from benchweave_sdk_server.errors import SeamError
 from benchweave_sdk_server.seam import StandaloneSeam
 from benchweave_sdk_server.session import load_plugin_project
+
+# --- shared scaffold stage (issue #637, tier-3 rollout) ----------------------
+#
+# Every arm in this module renders the SAME scaffold key (package
+# ``example_plugin``, ``with_ui=False``, default provider transport), and two
+# fresh renders of that key were measured byte-identical over the whole tree
+# (probe recorded in the #637 rollout report). The module therefore renders
+# the key ONCE into an immutable, module-scoped stage with the real
+# ``create_project`` and gives every arm a writable copy; the arms mutate only
+# their own copy. The stage root is module-scoped, so ``-n auto`` workers each
+# build one stage of their own. See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("binding-flow-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
+
+
+def _scaffold_from_stage(destination: Path, package: str) -> None:
+    """The scaffold seam: a writable per-arm copy of the staged render."""
+    _STAGE.copy_to(destination, package)
 
 
 class LoopbackPort:
@@ -145,7 +174,6 @@ def _binding_app(
     ``open_gate`` swaps the adapter factory for the parking double (the
     in-flight-connect window, fold wave 2 lane A F2).
     """
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.binding import binding_endpoint
     from benchweave_sdk_server.serial import (
         SerialEndpoint,
@@ -154,7 +182,7 @@ def _binding_app(
     )
 
     project = tmp_path / "proj"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     plugin = load_plugin_project(project)
     if open_gate is not None:
         factory = plugin.adapter_factory
@@ -511,7 +539,6 @@ def test_ar_g_the_device_flag_bypasses_and_never_touches_the_store(
     """A stored binding to A plus the constant ``--device`` form: connect
     opens ONLY the named path and the store file's bytes are unchanged by
     the whole run. Precedence: the explicit flag over the stored row."""
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.serial import (
         SerialEndpoint,
         SerialPortHooks,
@@ -519,7 +546,7 @@ def test_ar_g_the_device_flag_bypasses_and_never_touches_the_store(
     )
 
     project = tmp_path / "proj"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     plugin = load_plugin_project(project)
     named = "/dev/explicit"
     ports = {
@@ -661,11 +688,10 @@ def test_the_factory_records_the_serial_through_a_stem_alias(tmp_path: Path) -> 
     records KNOWN — the byte-equal lookup recorded None/known (a false
     "unit has no iSerial") for exactly this unit, and the next
     connected-era scan would drop the live row as a chimera."""
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.serial import SerialEndpoint, serial_plugin_session
 
     project = tmp_path / "proj"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     plugin = load_plugin_project(project)
     port = LoopbackPort(replies={b"ID?\n": _MATCHING})
     candidates = [UsbCandidate("/dev/cu.usbmodem-DEMO01", serial_number="SER-A")]
@@ -689,7 +715,6 @@ def test_the_factory_records_the_serial_through_a_symlink_alias(
     """#392 R3, the mint site (the symlink class): the session opens a
     by-id link while the enumeration lists the node it points at — same
     row, same serial, recorded known."""
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.serial import SerialEndpoint, serial_plugin_session
 
     node = tmp_path / "node"
@@ -700,7 +725,7 @@ def test_the_factory_records_the_serial_through_a_symlink_alias(
     except OSError as exc:
         pytest.skip(f"symlinks unavailable on this leg: {exc}")
     project = tmp_path / "proj"
-    create_project(project, "example_plugin")
+    _scaffold_from_stage(project, "example_plugin")
     plugin = load_plugin_project(project)
     port = LoopbackPort(replies={b"ID?\n": _MATCHING})
     candidates = [UsbCandidate(str(node), serial_number="SER-A")]
