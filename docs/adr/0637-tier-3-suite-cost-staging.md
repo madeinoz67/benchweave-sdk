@@ -11,7 +11,7 @@ The Tier-3 suite-cost work targets repeated, byte-identical Copier renders in te
 
 The owner approved the bounded pilot on 2026-11-29 in Orchestrator item 45 event `e410`, approved rollout to `test_reload.py`, `test_adapter_failure.py`, and `test_binding_flow.py` in item 45 event `e936`, and ruled that the item-45 decision stands as human gate 1 for #637 in item 98 event `e983`. The accepted pilot merged as [SDK PR #293](https://github.com/madeinoz67/benchweave-sdk/pull/293), squash `1b91e393`.
 
-**Requirements covered:** n/a (no PRD). The accepted exit criteria are node and outcome parity, unchanged negative-arm detection, paired JUnit cost evidence under comparable recorded load, recorded Windows p50/p90, and preservation of PR #264's 25-minute ceiling.
+**Requirements covered:** n/a (no PRD). The accepted exit criteria are node, outcome, skip, and assertion parity; unchanged negative-arm detection; paired JUnit cost evidence under comparable recorded load; recorded Windows p50/p90; and preservation of PR #264's 25-minute ceiling.
 
 ## Decision
 
@@ -41,13 +41,15 @@ Apply the pattern to the measured pilot and the three owner-approved rollout fam
 
 The [#637 pilot report](https://github.com/madeinoz67/benchweave/issues/637#issuecomment-7248238606) measured the accepted design on `tests/test_classref_render_arms.py`:
 
-- **Node and outcome parity:** 3272 baseline nodes equalled 3272 pilot nodes, with identical node IDs, outcomes, and six skipped nodes.
+- **Node, outcome, and assertion parity:** at pilot base `1b91e393`, 3272 baseline nodes equalled 3272 pilot nodes, with identical node IDs, outcomes, and six skipped nodes. Assert statements changed from 34 to 35 only because the stage machinery added its guard; no test-function assertion changed, and `pytest.raises` remained 8 to 8.
 - **Negative-arm detection:** both arms produced the same five-node sabotage red set, with five failures, no errors, and a green restoration check.
 - **Paired JUnit cost:** under interleaved comparable-load legs, the family median fell from 24.07 seconds to 10.49 seconds, a 13.58-second (56%) reduction.
 - **Windows evidence:** baseline p50 was 663 seconds and interpolated p90 was 815 seconds across seven successful main runs; the pilot Windows job completed in 826 seconds.
 - **Ceiling:** the existing `timeout-minutes: 25` remained unchanged, and the pilot Windows job completed 674 seconds below it.
 
-The rollout must retain the same five evidence classes per family: 3272 = 3272 total-node parity, identical sabotage red sets, paired JUnit costs only under comparable recorded load, recorded Windows p50/p90, and the unchanged 25-minute ceiling. The recorded sabotage baselines are 12 of 25 nodes for `reload`, 6 of 43 for `adapter_failure`, and 31 of 32 for `binding_flow`; the rollout arm must preserve each family's exact failing node identities. The stage machinery's isolation guard is proved by mutation: a write to one test copy must not affect the stage or another copy. Dedicated per-family isolation pin tests are deferred to a follow-up PR so the rollout can preserve strict node-ID parity.
+The rollout must prove node parity between its rollout arm and its base arm measured on the same commit; a historical literal count is not the acceptance threshold. The rollout base is `a1e236da`, where the pilot selection collects 3273 of 3305 nodes. PR #294 replaced one `tests/server/test_ftdi.py` node with two, so the historical pilot base `1b91e393` collected 3272 of 3304 nodes. The rollout must preserve identical node IDs, outcomes, skips, and assertion semantics between its same-commit arms.
+
+PR #294 did not change the three rollout families, the pilot files, or the scaffold. Those families contain the same 100 nodes at `1b91e393` and `a1e236da`, so their byte probe and red-set baselines remain valid. The recorded sabotage baselines are 12 of 25 nodes for `reload`, 6 of 43 for `adapter_failure`, and 31 of 32 for `binding_flow`; the rollout arm must preserve each family's exact failing node identities. Paired JUnit costs remain valid only under comparable recorded load, Windows p50/p90 must be recorded, and the 25-minute ceiling remains unchanged. The stage machinery's isolation guard is proved by mutation: a write to one test copy must not affect the stage or another copy. Dedicated per-family isolation pin tests are deferred to a follow-up PR so the rollout can preserve strict node-ID parity.
 
 For AC-1, the after-distribution accrues only after merge from consecutive named Windows jobs with matched selection and execution count. Report p50 and p90 with the sample count and run links. Keep the pilot's single 826-second Windows observation separate: n=1 establishes ceiling compliance, not a job-level speedup or an after-distribution.
 
