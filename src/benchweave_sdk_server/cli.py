@@ -400,8 +400,8 @@ def _build_seam(
         # a caller's factory, or hooks. Either is an injection by presence,
         # so hooks whose open is the real one still read as injected. A
         # production serve injects neither, so its connections open through
-        # the default driver: the full verifier on every connection, and no
-        # rehearsal marker on live hardware.
+        # the default driver and take the full verifier on every connection.
+        # The rehearsal marker is independent of this check (#678, below).
         injected = driver_factory is not None or driver_hooks is not None
 
         effective_hooks = FtdiDeviceHooks(
@@ -425,15 +425,22 @@ def _build_seam(
                     enumerate_urls=base_hooks.enumerate_urls,
                 )
             )
+        ftdi_session = ftdi_plugin_session(
+            plugin,
+            endpoint_any,
+            driver_factory=open_resolved if injected else None,
+            capture_root=capture_root,
+            record_path=record,
+        )
+        # ADR 0001 (#678): every FTDI session the CLI constructs carries the
+        # whole rehearsal marker, whatever the injection state — the banner
+        # row, host_info.rehearsal and the capture sidecar. The marker is
+        # deliberately separate from factory presence, which still selects
+        # the opener and the validator above.
+        ftdi_session.rehearsal = True
         return (
             _seam(
-                ftdi_plugin_session(
-                    plugin,
-                    endpoint_any,
-                    driver_factory=open_resolved if injected else None,
-                    capture_root=capture_root,
-                    record_path=record,
-                ),
+                ftdi_session,
                 transport_kind="ftdi",
                 unattended=unattended,
                 ftdi_hooks=effective_hooks,

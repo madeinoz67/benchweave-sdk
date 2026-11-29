@@ -1861,17 +1861,86 @@ def test_a_binding_pending_cli_connection_refuses_a_missing_backend_first(
     _assert_backend_refusal(raised.value)
 
 
-def test_a_production_shaped_cli_serve_is_not_a_rehearsal(
+def test_a_production_shaped_cli_serve_is_a_rehearsal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The rehearsal marker belongs to a session over an injected driver. A
-    production-shaped serve injects nothing, no factory and no hooks, and
-    opens live hardware, so no surface may read it as a scripted double.
-    From 31ac11b the CLI passed a factory on every serve, and a live session
-    carried the marker (the #597 refute, lane 1 finding F3)."""
+    """#678, the owner ruling of 2026-11-29: every FTDI session the CLI
+    constructs carries the whole rehearsal marker, whatever the injection
+    state, so a production-shaped serve reads as a rehearsal on every
+    surface. This arm pins the seam flag, ``host_info.rehearsal`` and the
+    banner row; the capture sidecar is the arm below. The factory-presence
+    check stays with the opener and the validator, which the
+    backend-refusal arms above pin. This test replaces
+    ``..._is_not_a_rehearsal``, which pinned the #597 behaviour the
+    ruling reverses; Reviewer agreement is requested in the PR body."""
+    from fastapi.testclient import TestClient
+
+    from benchweave_sdk_server.presentation import REHEARSAL_MODE_WORDING
+    from benchweave_sdk_server.security import GuardPolicy, new_token
+    from benchweave_sdk_server.web import build_app
+
     seam = _cli_seam_with_a_present_backend(monkeypatch, device=_URL)
-    assert seam.rehearsal is False
-    assert asyncio.run(seam.call("host_info"))["rehearsal"] is False
+    assert seam.rehearsal is True
+    assert asyncio.run(seam.call("host_info"))["rehearsal"] is True
+    policy = GuardPolicy.complete(
+        bound_host="127.0.0.1",
+        bound_port=8477,
+        bearer_token=new_token(),
+        csrf_token=new_token(),
+    )
+    with TestClient(
+        build_app(seam, policy=policy), base_url="http://127.0.0.1:8477"
+    ) as client:
+        body = client.get("/").text
+    assert REHEARSAL_MODE_WORDING in body, (
+        "a live CLI serve must render the rehearsal banner row"
+    )
+
+
+def test_a_production_shaped_cli_capture_is_stamped_as_scripted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#678, the third marker surface: the capture sidecar. A session from a
+    production-shaped serve passes its marker to the capture services, so
+    the sidecar carries ``config.rehearsal = {"driver": "scripted"}``. The
+    accepted consequence is that a capture over real hardware reads the
+    same way. The module opener is stubbed with the double: this bench has
+    no FTDI device, and the seam still takes the default-driver path (full
+    verifier, no injected factory)."""
+    import benchweave_sdk_server.ftdi as ftdi_module
+
+    monkeypatch.setattr(ftdi_module, "open_ftdi", lambda url: _double())
+    seam = _cli_seam_with_a_present_backend(
+        monkeypatch, device=_URL, capture_root=tmp_path / "caps"
+    )
+
+    async def run() -> None:
+        await seam.session.connect()
+        services = seam.session.services
+        assert isinstance(services, FtdiCaptureServices)
+        services.configure_capture(
+            "cap-live", metadata={"surface": "test"}, max_bytes=1024
+        )
+        await services.artifact_append("cap-live", b"\x01\x02\x03\x04", None)
+        await services.artifact_finalise(
+            "cap-live",
+            {
+                "format": "raw_binary",
+                "sample_count": 4,
+                "sample_interval_s": 0.001,
+                "started_at": services.utc_now(),
+                "unit": "V",
+            },
+            None,
+        )
+        await seam.session.close()
+
+    asyncio.run(run())
+    sidecars = sorted((tmp_path / "caps").rglob("metadata.json"))
+    assert len(sidecars) == 1
+    config = json.loads(sidecars[0].read_text())["config"]
+    assert config["transport"] == "ftdi"
+    assert config["rehearsal"] == {"driver": "scripted"}
 
 
 def test_an_injected_driver_keeps_the_contract_only_path_through_the_cli(

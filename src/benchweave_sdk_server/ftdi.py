@@ -1691,6 +1691,7 @@ class RecordingFtdiCaptureServices(FtdiCaptureServices):
         capture_max_bytes: int | None = None,
         record_path: Any = None,
         limits: Mapping[str, Any] | None = None,
+        rehearsal: bool = False,
         journal: _JournalState | None = None,
         stream: FtdiStreamAdapter | None = None,
         ops: Mapping[str, tuple[str, ...]] | None = None,
@@ -1705,6 +1706,7 @@ class RecordingFtdiCaptureServices(FtdiCaptureServices):
             capture_root=capture_root,
             capture_max_bytes=capture_max_bytes,
             limits=limits,
+            rehearsal=rehearsal,
             ops=ops,
             byte_answer_ops=byte_answer_ops,
         )
@@ -2099,12 +2101,17 @@ def ftdi_plugin_session(
     the opener's own. Without a factory the driver is :func:`open_ftdi`, and
     each connection also runs the backend preflight, before the endpoint
     resolves. ``record_path`` arms the live journal recorder (row b): the
-    session's exchanges emit a #564-format journal at close."""
+    session's exchanges emit a #564-format journal at close. The rehearsal
+    marker defaults to the same factory-presence check and reaches the
+    capture sidecar through the session; a caller that serves real hardware
+    as a rehearsal sets ``session.rehearsal`` after construction (ADR 0001,
+    as amended for #678 — the CLI does this for every serve)."""
     injected = driver_factory is not None
     open_driver = driver_factory if injected else open_ftdi
-    # One presence check drives three decisions: the opener, the validator
-    # and the rehearsal marker (ADR 0001). The backend preflight stays with
-    # the default driver, the connection that opens real hardware.
+    # One presence check drives the opener and the validator (ADR 0001).
+    # The backend preflight stays with the default driver, the connection
+    # that opens real hardware. The rehearsal marker takes this check as
+    # its default, and a caller may override it on the session.
     verify = _validate_ftdi_contract if injected else verify_ftdi_plugin
     # The endpoint (row a): a bare URL wraps as the constant resolver; an
     # FtdiEndpoint or callable resolves AT CONNECT TIME (the serial lane's
@@ -2135,6 +2142,10 @@ def ftdi_plugin_session(
             "limits": contract.limits,
             "ops": contract.ops,
             "byte_answer_ops": contract.byte_answer_ops,
+            # The session marker reaches the durable evidence: read at
+            # CONNECT time, so a caller's post-construction override (the
+            # CLI's #678 ruling) applies to every connection it opens.
+            "rehearsal": session.rehearsal,
         }
         services: FtdiCaptureServices
         if journal is None:
@@ -2154,7 +2165,7 @@ def ftdi_plugin_session(
     # INJECTED driver factory runs a caller-supplied driver, and every
     # surface that speaks "ftdi" must disclose it. Embedded hosts, generated
     # test suites and a CLI serve with an injected driver supply a double or
-    # a hook, and must not read as hardware. A production-shaped CLI serve
-    # injects nothing, so live hardware carries no marker.
+    # a hook, and must not read as hardware. This is the default for direct
+    # callers; the CLI overrides it to True on every serve (ADR 0001, #678).
     session.rehearsal = injected
     return session
