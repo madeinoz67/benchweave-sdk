@@ -3,6 +3,9 @@
 // this worktree before Orca deletes it. The index lives inside the worktree and is
 // removed with it.
 // author: Stephen Eaton
+//
+// SIGTERM first, then SIGKILL after a short grace: a wedged watcher must not block
+// the worktree deletion.
 
 import { existsSync, readlinkSync, realpathSync } from "node:fs";
 import { sep } from "node:path";
@@ -27,15 +30,30 @@ function cwdOf(pid: number): string {
   return line ? line.slice(1) : "";
 }
 
-try {
+function isAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+async function terminate(pid: number): Promise<void> {
+  try { process.kill(pid, "SIGTERM"); } catch { return; }
+  for (let i = 0; i < 30; i++) {
+    await Bun.sleep(100);
+    if (!isAlive(pid)) return;
+  }
+  try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+}
+
+async function main(): Promise<void> {
   const pids = out(["pgrep", "-f", "codanna.*serve"]).split(/\s+/).filter(Boolean).map(Number);
   for (const pid of pids) {
     if (pid === process.pid) continue;
     const cwd = cwdOf(pid);
     if (cwd && (cwd === wt || cwd.startsWith(wt + sep))) {
-      try { process.kill(pid, "SIGTERM"); process.stderr.write(`codanna-archive: stopped codanna serve pid ${pid}\n`); }
-      catch { /* already gone */ }
+      await terminate(pid);
+      process.stderr.write(`codanna-archive: stopped codanna serve pid ${pid}\n`);
     }
   }
-} catch { /* never block deletion */ }
+}
+
+try { await main(); } catch { /* never block deletion */ }
 process.exit(0);
