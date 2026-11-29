@@ -47,7 +47,9 @@ The [#637 pilot report](https://github.com/madeinoz67/benchweave/issues/637#issu
 - **Windows evidence:** baseline p50 was 663 seconds and interpolated p90 was 815 seconds across seven successful main runs; the pilot Windows job completed in 826 seconds.
 - **Ceiling:** the existing `timeout-minutes: 25` remained unchanged, and the pilot Windows job completed 674 seconds below it.
 
-The rollout must retain the same five evidence classes per family: 3272 = 3272 total-node parity, identical sabotage red sets, paired JUnit costs only under comparable recorded load, recorded Windows p50/p90, and the unchanged 25-minute ceiling. The stage machinery's isolation guard is proved by mutation: a write to one test copy must not affect the stage or another copy. Dedicated per-family isolation pin tests are deferred to a follow-up PR so the rollout can preserve strict node-ID parity.
+The rollout must retain the same five evidence classes per family: 3272 = 3272 total-node parity, identical sabotage red sets, paired JUnit costs only under comparable recorded load, recorded Windows p50/p90, and the unchanged 25-minute ceiling. The recorded sabotage baselines are 12 of 25 nodes for `reload`, 6 of 43 for `adapter_failure`, and 31 of 32 for `binding_flow`; the rollout arm must preserve each family's exact failing node identities. The stage machinery's isolation guard is proved by mutation: a write to one test copy must not affect the stage or another copy. Dedicated per-family isolation pin tests are deferred to a follow-up PR so the rollout can preserve strict node-ID parity.
+
+For AC-1, the after-distribution accrues only after merge from consecutive named Windows jobs with matched selection and execution count. Report p50 and p90 with the sample count and run links. Keep the pilot's single 826-second Windows observation separate: n=1 establishes ceiling compliance, not a job-level speedup or an after-distribution.
 
 ## Stability boundaries
 
@@ -59,4 +61,4 @@ Repeated identical render cost becomes one real render plus cheap writable copie
 
 ## Rollback
 
-Remove the affected family's stage fixture and copier, then restore its call sites to the default `create_project` path. Re-run that family's node, sabotage, and JUnit comparisons plus the Windows lane. No data, schema, dependency, or production rollback is required.
+Remove the affected rollout family's stage fixture and copier, then restore its call sites to the default `create_project` path. Re-run that family's node, sabotage, and JUnit comparisons plus the Windows lane. Keep the merged `test_classref_render_arms.py` pilot and the existing 25-minute timeout policy unless their own evidence fails. No data, schema, dependency, or production rollback is required.
