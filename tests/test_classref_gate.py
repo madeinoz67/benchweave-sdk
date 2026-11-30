@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers_render_stage import RenderStage
 
 from benchweave_sdk.classref import LAYOUT_EXTENSION_KEY, find_reference
 from benchweave_sdk.classref_gate import census, verify_ui
@@ -28,6 +30,41 @@ REFERENCE = find_reference("otdp.logic_analyser/1.0.0")
 _REFUSAL_VC = r"profile_contract_invalid: urn:veridian:vendor-catalog:1.0.0"
 _REFUSAL_PAIR = r"profile_contract_invalid: urn:veridian:vendor-catalog-pair:1.0.0"
 
+# --- shared scaffold stage (issue #637, impl tranche) -----------------------
+#
+# Every arm here builds the SAME scaffold key (package
+# ``veridian_classref_plugin``, ``with_ui=False``, default provider transport)
+# through ``build_classref_project`` and then swaps the class descriptor and
+# derived documents on that tree; no arm asserts a process-boundary property of
+# the scaffold. Two fresh renders of the key were measured byte-identical over
+# the whole tree (probe: #637 impl-tranche evidence). The module renders the
+# key ONCE into an immutable, module-scoped stage with the real
+# ``create_project`` and gives every arm a writable copy via the
+# ``build_classref_project`` scaffold seam, so the swap-in fixtures land only
+# on that copy. The stage root is module-scoped, so ``-n auto`` workers each
+# build one stage of their own. See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("classref-gate-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
+
+
+def _scaffold_from_stage(destination: Path, package: str, **render_kwargs: object) -> None:
+    """The ``build_classref_project`` scaffold seam: a writable per-arm copy."""
+    with_ui = bool(render_kwargs.get("with_ui", False))
+    provider_transport = bool(render_kwargs.get("provider_transport", False))
+    _STAGE.copy_to(
+        destination, package, with_ui=with_ui, provider_transport=provider_transport
+    )
+
 
 def _raw(document: dict[str, Any]) -> bytes:
     return (json.dumps(document, indent=2) + "\n").encode()
@@ -38,7 +75,7 @@ def test_layout_block_extension_blind_a11(tmp_path: Path) -> None:
     manifest passes the canonical validator unchanged."""
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "project")
+    project, derived = build_classref_project(tmp_path / "project", scaffold=_scaffold_from_stage)
     report = validate_presentation(
         _raw(derived.envelope),
         descriptor_raw=(FIXTURES / "descriptor-f1.json").read_bytes(),
@@ -78,7 +115,7 @@ def test_f1_project_stages_but_refuses_the_gate(tmp_path: Path) -> None:
     asserted a shippable claim that was FALSE on both hosts."""
     from helpers_classref import build_classref_project
 
-    project, _derived = build_classref_project(tmp_path / "f1")
+    project, _derived = build_classref_project(tmp_path / "f1", scaffold=_scaffold_from_stage)
     with pytest.raises(ValueError, match=_REFUSAL_VC):
         verify_ui(project, reference=REFERENCE)
 
@@ -93,7 +130,7 @@ def test_banked_baseline_needs_the_gate_back_first_a4(tmp_path: Path) -> None:
 
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "baseline")
+    project, derived = build_classref_project(tmp_path / "baseline", scaffold=_scaffold_from_stage)
     package = next((project / "src").iterdir())
     baseline_manifest = {
         "contract_version": derived.manifest["contract_version"],
@@ -153,7 +190,7 @@ def test_h3_abort_deviation_refused_by_predicate(tmp_path: Path) -> None:
 
     from benchweave_sdk.classref import validate_declaration
 
-    _project, derived = build_classref_project(tmp_path / "f1")
+    _project, derived = build_classref_project(tmp_path / "f1", scaffold=_scaffold_from_stage)
     document = {
         **derived.declaration,
         "deviations": [
@@ -208,7 +245,7 @@ def test_h2_derived_layout_block_matches_family_schema(tmp_path: Path) -> None:
 
     from benchweave_sdk.classref import layout_schema
 
-    _project, derived = build_classref_project(tmp_path / "f1")
+    _project, derived = build_classref_project(tmp_path / "f1", scaffold=_scaffold_from_stage)
     errors = list(
         jsonschema.Draft202012Validator(layout_schema()).iter_errors(
             derived.layout_block
@@ -224,7 +261,7 @@ def test_h2_malformed_layout_block_refuses(tmp_path: Path) -> None:
 
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "f1")
+    project, derived = build_classref_project(tmp_path / "f1", scaffold=_scaffold_from_stage)
     package = next((project / "src").iterdir())
     manifest = json.loads((package / "ui" / "manifest.json").read_bytes())
     block = manifest["extensions"]["plugin-ui-class-reference:layout"]
@@ -306,7 +343,7 @@ def test_m9_known_binding_overlay_applies_content(tmp_path: Path) -> None:
 
     from benchweave_sdk.classref import compose_manifest
 
-    _project, derived = build_classref_project(tmp_path / "m9")
+    _project, derived = build_classref_project(tmp_path / "m9", scaffold=_scaffold_from_stage)
     composed = compose_manifest(
         derived.manifest,
         {"bindings": [
@@ -335,7 +372,7 @@ def test_l11_l3_coverage_needs_the_gate_back_first(tmp_path: Path) -> None:
     corpus motion."""
     from helpers_classref import build_classref_project
 
-    project, _derived = build_classref_project(tmp_path / "l11")
+    project, _derived = build_classref_project(tmp_path / "l11", scaffold=_scaffold_from_stage)
     with pytest.raises(ValueError, match=_REFUSAL_VC):
         verify_ui(project, reference=REFERENCE)
 
@@ -357,7 +394,7 @@ def test_m5_coverage_emission_needs_the_gate_back_first(tmp_path: Path) -> None:
 
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "m5")
+    project, derived = build_classref_project(tmp_path / "m5", scaffold=_scaffold_from_stage)
     package = next((project / "src").iterdir())
     declaration = _json.loads(
         (package / "ui" / "class-reference.json").read_bytes()
@@ -378,7 +415,7 @@ def test_f4_color_role_hint_on_lanes_forbidden(tmp_path: Path) -> None:
 
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "f4c")
+    project, derived = build_classref_project(tmp_path / "f4c", scaffold=_scaffold_from_stage)
     package = next((project / "src").iterdir())
     manifest = json.loads((package / "ui" / "manifest.json").read_bytes())
     plot = manifest["pages"][0]["plots"][0]
@@ -403,7 +440,7 @@ def test_f4_intermediated_energy_removing_action(tmp_path: Path) -> None:
 
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "f4i")
+    project, derived = build_classref_project(tmp_path / "f4i", scaffold=_scaffold_from_stage)
     package = next((project / "src").iterdir())
     manifest = json.loads((package / "ui" / "manifest.json").read_bytes())
     block = manifest["extensions"]["plugin-ui-class-reference:layout"]
@@ -438,7 +475,7 @@ def test_f4_untraceable_lane_label_needs_the_gate_back_first(
 
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "f4u")
+    project, derived = build_classref_project(tmp_path / "f4u", scaffold=_scaffold_from_stage)
     package = next((project / "src").iterdir())
     catalogue = json.loads((package / "binding-catalogue.json").read_bytes())
     target = next(t for t in catalogue["targets"] if t["id"] == "capture")
@@ -498,7 +535,7 @@ def test_l8_absent_bounds_need_the_gate_back_first(tmp_path: Path) -> None:
 
     from benchweave_sdk.classref_gate_render import render_pages
 
-    project, _derived = build_classref_project(tmp_path / "l8")
+    project, _derived = build_classref_project(tmp_path / "l8", scaffold=_scaffold_from_stage)
     with pytest.raises(ValueError, match=_REFUSAL_VC):
         render_pages(project, ["capture"])
 
@@ -517,7 +554,7 @@ def test_f5_component_id_downgrade_needs_the_gate_back_first(
 
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "f5")
+    project, derived = build_classref_project(tmp_path / "f5", scaffold=_scaffold_from_stage)
     package = next((project / "src").iterdir())
     # The ledger declares the numeric-input expectation id.
     declaration = json.loads((package / "ui" / "class-reference.json").read_bytes())
@@ -559,7 +596,7 @@ def test_l11_l3_named_surface_needs_the_gate_back_first(tmp_path: Path) -> None:
 
     from helpers_classref import build_classref_project
 
-    project, derived = build_classref_project(tmp_path / "l11b")
+    project, derived = build_classref_project(tmp_path / "l11b", scaffold=_scaffold_from_stage)
     package = next((project / "src").iterdir())
     # Strip the configuration page's data-table and its ledger row; leave
     # a foreign button so the any-button predicate would wrongly cover.
@@ -604,6 +641,7 @@ def test_f4c_decoder_pinned_project_stages_but_refuses_e2e(
     project, _derived = build_classref_project(
         tmp_path / "f1da",
         descriptor_fixture="descriptor-f1-da.json",
+        scaffold=_scaffold_from_stage,
     )
     with pytest.raises(ValueError, match=_REFUSAL_VC):
         verify_ui(project, reference=REFERENCE)
@@ -622,6 +660,7 @@ def test_f3b_gate_refuses_end_to_end_a9(tmp_path: Path) -> None:
     project, _derived = build_classref_project(
         tmp_path / "f3b",
         descriptor_fixture="descriptor-f3b.json",
+        scaffold=_scaffold_from_stage,
     )
     with pytest.raises(ValueError, match=_REFUSAL_VC):
         verify_ui(project, reference=REFERENCE)
@@ -677,7 +716,9 @@ def test_l2_coverage_per_action_needs_the_gate_back_first(tmp_path: Path) -> Non
     from helpers_classref import build_classref_project
 
     project, _derived = build_classref_project(
-        tmp_path / "f6cov", descriptor_fixture="descriptor-f6-pair.json"
+        tmp_path / "f6cov",
+        descriptor_fixture="descriptor-f6-pair.json",
+        scaffold=_scaffold_from_stage,
     )
     package = next((project / "src").iterdir())
     manifest = json.loads((package / "ui" / "manifest.json").read_bytes())
