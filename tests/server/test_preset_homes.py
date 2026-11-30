@@ -20,12 +20,13 @@ import hashlib
 import inspect
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers_render_stage import RenderStage
 
-from benchweave_sdk.scaffold import create_project
 from benchweave_sdk_server.errors import SeamError
 from benchweave_sdk_server.seam import StandaloneSeam
 from benchweave_sdk_server.session import (
@@ -118,6 +119,32 @@ def _preset_document(
     }
 
 
+# --- shared scaffold stage (issue #637, impl tranche) -----------------------
+#
+# Every ``_build`` call renders the SAME scaffold key (package
+# ``example_plugin``, ``with_ui=False``, default provider transport) and then
+# rewires the descriptor, pins and presentation set on that tree; no arm
+# asserts a process-boundary property of the scaffold. Two fresh renders of
+# the key were measured byte-identical over the whole tree (probe: #637
+# impl-tranche evidence). The module renders the key ONCE into an immutable,
+# module-scoped stage with the real ``create_project`` and gives every test a
+# writable copy, so the rewiring lands only on that copy. The stage root is
+# module-scoped, so ``-n auto`` workers each build one stage of their own.
+# See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("preset-homes-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
+
+
 def _build(
     destination: Path,
     *,
@@ -131,7 +158,7 @@ def _build(
     """Scaffold, rewire for invoke over the corpus pins, and add the
     presentation set (one configuration target, one commissioned preset
     asset) — the derivation's own output shape written as fixture bytes."""
-    create_project(destination, PACKAGE)
+    _STAGE.copy_to(destination, PACKAGE)
     package = destination / "src" / PACKAGE
 
     catalog_bytes = (VENDORED / "device-profile-catalog.json").read_bytes()
