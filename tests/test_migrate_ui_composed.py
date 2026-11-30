@@ -15,14 +15,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers_render_stage import RenderStage
 
 from benchweave_sdk import cli
 from benchweave_sdk.classref import declaration_scaffold, derive_ui, find_reference
-from benchweave_sdk.scaffold import create_project
 from benchweave_sdk.served import active_version
 
 FIXTURES = Path(__file__).parent / "fixtures" / "classref"
@@ -35,6 +36,31 @@ CLASS_URN = "otdp.action.veridian_staging/1.0.0"
 #: the down-stamped ledger, never a generated stamp.
 OLD_FAMILY = "0.3.0"
 _ACTIVE_FAMILY = active_version("plugin-ui-class-reference")
+
+# --- shared scaffold stage (issue #637, impl tranche) -----------------------
+#
+# Every project builder in this family renders the SAME scaffold key (package
+# ``veridian_composed_plugin``, ``with_ui=False``, default provider transport)
+# and then writes the composed declaration, pins and descriptor on that tree;
+# no arm asserts a process-boundary property of the scaffold. Two fresh renders
+# of the key were measured byte-identical over the whole tree (probe: #637
+# impl-tranche evidence). The module renders the key ONCE into an immutable,
+# module-scoped stage with the real ``create_project`` and gives every test a
+# writable copy, so the rewiring lands only on that copy. The stage root is
+# module-scoped, so ``-n auto`` workers each build one stage of their own.
+# See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("migrate-ui-composed-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
 
 
 def _raw(document: object) -> bytes:
@@ -77,7 +103,7 @@ def _composed_project(
     descriptor = _descriptor(document)
     if extra_actions:
         descriptor["actions"].update(extra_actions)
-    create_project(destination, PACKAGE, with_ui=False)
+    _STAGE.copy_to(destination, PACKAGE)
     package = destination / "src" / PACKAGE
     (package / "composed-staging.json").write_bytes(_raw(document))
     for pinned in ("vendor-catalog.json", "vectors-f1.json"):
@@ -572,7 +598,7 @@ def _unapplied_class_project(destination: Path) -> Path:
             "sha256": hashlib.sha256(_raw(document)).hexdigest(),
         }
     )
-    create_project(destination, PACKAGE, with_ui=False)
+    _STAGE.copy_to(destination, PACKAGE)
     package = destination / "src" / PACKAGE
     (package / "composed-staging.json").write_bytes(_raw(document))
     for pinned in ("vendor-catalog.json", "vectors-f1.json"):
@@ -740,7 +766,7 @@ def _member_project(
     forges the authored inventory per arm."""
     declaration = declaration if declaration is not None else _member_declaration()
     descriptor = _member_descriptor(declaration)
-    create_project(destination, PACKAGE, with_ui=False)
+    _STAGE.copy_to(destination, PACKAGE)
     package = destination / "src" / PACKAGE
     (package / MEMBER_PIN).write_bytes(_raw(declaration))
     (package / "vendor-catalog.json").write_bytes(
