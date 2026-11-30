@@ -23,10 +23,12 @@ import shutil
 import struct
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers_render_stage import RenderStage
 
 from benchweave_sdk.scaffold import create_project
 from benchweave_sdk_server.errors import SeamError
@@ -38,6 +40,32 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 DEV = "example_device"
 _PACKAGE = "wavegen_plugin"
 _ID_REPLY = b"Bench Fixture,wavegen,SIMW001,1.0.0\n"
+
+# --- shared scaffold stage (issue #637, impl tranche) -----------------------
+#
+# Every arm that builds a host renders the SAME scaffold key (package
+# ``wavegen_plugin``, ``with_ui=False``, default provider transport) and then
+# patches the descriptor, adapter and behaviour on that tree; no arm asserts a
+# process-boundary property of the scaffold. Two fresh renders of the key were
+# measured byte-identical over the whole tree (probe: #637 impl-tranche
+# evidence). The module renders the key ONCE into an immutable, module-scoped
+# stage with the real ``create_project`` and gives every test a writable copy,
+# so the per-test patches land only on that copy. The one ``example_plugin``
+# render in this module is a single-use key and stays a fresh render. The stage
+# root is module-scoped, so ``-n auto`` workers each build one stage of their
+# own. See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("capture-lifecycle-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
 
 
 class LoopbackPort:
@@ -121,7 +149,7 @@ def _host(
 ) -> StandaloneSeam:
     """A serial-transport seam over the fixture plugin, not yet connected."""
     root = tmp_path / "proj"
-    create_project(root, _PACKAGE)
+    _STAGE.copy_to(root, _PACKAGE)
     _patch_descriptor(
         root, verbs, max_samples=max_samples, max_bytes=max_bytes,
         verb_timeout_ms=verb_timeout_ms,
