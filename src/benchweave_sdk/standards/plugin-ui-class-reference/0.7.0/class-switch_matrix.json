@@ -1,0 +1,151 @@
+{
+  "contract_version": "0.7.0",
+  "profile_id": "otdp.switch_matrix/1.0.0",
+  "title": "Relay fixture and switch matrix",
+  "targets": {
+    "plugin_ui": ">=0.4.0"
+  },
+  "slots": {
+    "switches": {
+      "kind": "channels",
+      "where_role": "switch",
+      "key": "id",
+      "label": "label"
+    },
+    "routes": {
+      "kind": "dataset",
+      "action": "otdp.switch_matrix.read_routes/1.0.0",
+      "schema_source": "output_measurement"
+    },
+    "route": {
+      "kind": "procedure",
+      "action": "otdp.switch_matrix.route/1.0.0"
+    },
+    "open_all": {
+      "kind": "procedure",
+      "action": "otdp.switch_matrix.open_all/1.0.0"
+    },
+    "vendor_actions": {
+      "kind": "vendor_actions"
+    }
+  },
+  "pages": [
+    {
+      "id": "routing",
+      "title": "Routing",
+      "kind": "dataset",
+      "binding_slots": [
+        "routes",
+        "route",
+        "open_all"
+      ],
+      "plot": {
+        "kind": "digital_lanes",
+        "over_slot": "routes",
+        "group_size": 8,
+        "group_label_pattern": "D{first}-D{last}",
+        "group_radix": "hex"
+      }
+    },
+    {
+      "id": "device-features",
+      "title": "Device features",
+      "kind": "configuration",
+      "binding_slots": [
+        "vendor_actions"
+      ],
+      "vendor_features": true
+    }
+  ],
+  "layouts": [
+    {
+      "page_id": "routing",
+      "sections": [
+        {
+          "id": "routes",
+          "title": "Routes",
+          "surface": "raised",
+          "span": 12,
+          "children": [
+            {
+              "binding_id": "routes",
+              "kind": "data-table"
+            }
+          ]
+        },
+        {
+          "id": "control",
+          "title": "Control",
+          "surface": "raised",
+          "span": 12,
+          "children": [
+            {
+              "binding_id": "route",
+              "kind": "button"
+            },
+            {
+              "binding_id": "open_all",
+              "kind": "button"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "components": {
+      "digital-lanes": {
+        "count": "1",
+        "per_page": "routing",
+        "attribute": {
+          "data-bw-lane-kind=channel": "{n_lanes}",
+          "data-bw-lane-kind=group": "{n_groups}",
+          "data-bw-lane-kind=decoder": "{n_decoders}"
+        }
+      },
+      "data-table": {
+        "count": "1",
+        "per_page": "routing"
+      },
+      "button": {
+        "count": "2",
+        "per_page": "routing"
+      },
+      "panel": {
+        "count": "{n_pages}"
+      },
+      "mode-banner": {
+        "count": "1",
+        "per_page": "*"
+      }
+    },
+    "controls": {
+      "otdp.switch_matrix.route/1.0.0": "button",
+      "otdp.switch_matrix.open_all/1.0.0": "button"
+    },
+    "forbid": [
+      "confirm-wrapped-run-action",
+      "intermediated-energy-removing-action"
+    ]
+  },
+  "cannot_derive": [
+    {
+      "id": "route-selection",
+      "aspect": "the crosspoint map the operator picks before routing",
+      "reason": "the route target set is bench configuration data; the reference names the action, never a crosspoint table (structure not data, D2)",
+      "author_action": "host composition from the bench's fixture map; the action admits the target at run time"
+    },
+    {
+      "id": "path-continuity-alert",
+      "aspect": "the path-continuity and interlock alert",
+      "reason": "the continuity condition is commissioned policy over live route state (A02)",
+      "author_action": "bench policy at commissioning; the alert-bubble renders from host-observed conditions"
+    },
+    {
+      "id": "channel-names",
+      "aspect": "switch names beyond descriptor labels",
+      "reason": "the descriptor owns channel identity",
+      "author_action": "label channels in the descriptor"
+    }
+  ]
+}

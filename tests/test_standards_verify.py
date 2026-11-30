@@ -100,9 +100,7 @@ def _train_lock() -> dict[str, object]:
     return json.loads((REPO / "standards-lock.json").read_bytes())
 
 
-def _train_row(
-    lock: dict[str, object], identifier: str, version: str
-) -> dict[str, object] | None:
+def _train_row(lock: dict[str, object], identifier: str, version: str) -> dict[str, object] | None:
     standards = lock.get("standards")
     if not isinstance(standards, list):
         return None
@@ -131,18 +129,16 @@ def _train_vendored_digests(row: dict[str, object]) -> None:
         )
 
 
-def test_train_sync_lock_carries_classref_0_6_0_active() -> None:
-    """The 0.6.0 row is active+stable; every file row matches the vendored
-    bytes byte-for-byte — the 0.6.0 tree drops the layout grammar's
-    cardinality ceilings (#560, the owner's no-cap ruling). The train keeps
+def test_train_sync_lock_carries_classref_0_7_0_active() -> None:
+    """The 0.7.0 row is active+stable; every file row matches the vendored
+    bytes byte-for-byte — the 0.7.0 tree adds the four planned class
+    references for otdp 0.2.4 (#646, slots L18-L21). The train keeps
     plugin-ui 0.4.0 active beside it — the family's cross-constraint window
-    requires the 0.4.0 schemas. The superseded 0.5.0 row stays carried
+    requires the 0.4.0 schemas. The superseded 0.6.0 row stays carried
     (retained, its bytes digest-frozen — copy-never-move; it still serves
     under the multi-version window)."""
-    row = _train_row(_train_lock(), "plugin-ui-class-reference", "0.6.0")
-    assert row is not None, (
-        "plugin-ui-class-reference@0.6.0 missing from standards-lock.json"
-    )
+    row = _train_row(_train_lock(), "plugin-ui-class-reference", "0.7.0")
+    assert row is not None, "plugin-ui-class-reference@0.7.0 missing from standards-lock.json"
     assert row.get("active") is True
     assert row.get("status") == "stable"
     _train_vendored_digests(row)
@@ -160,18 +156,19 @@ def test_train_sync_family_is_a_pure_addition() -> None:
     plugin-ui family CONSUMES its predecessor row (0.3.1 leaves the lock;
     its digest-frozen bytes stay in the gateway corpus — the lock carries
     the served set, not the corpus archive). The six untouched actives
-    stay active+stable; fifteen retained rows survive. The #450 train
+    stay active+stable; sixteen retained rows survive. The #450 train
     added interface 0.1.1 as a second ACTIVE interface row (multi-serving
     beside 0.1.0) — 17 -> 18; #525's OTDP train adds the otdp 0.2.4 row
     beside the retained 0.2.3 — 18 -> 19; the composed-action-class train
     (#541 s2) adds the classref 0.4.0 row beside the retained 0.3.0 —
     19 -> 20; the #556 train added the classref 0.5.0 row beside the
-    retained 0.4.0 — 20 -> 21; this train (#560) adds the classref 0.6.0
-    row beside the retained 0.5.0 — 21 -> 22."""
+    retained 0.4.0 — 20 -> 21; the #560 train added the classref 0.6.0
+    row beside the retained 0.5.0 — 21 -> 22; this train (#646) adds the
+    classref 0.7.0 row beside the retained 0.6.0 — 22 -> 23."""
     lock = _train_lock()
     standards = lock.get("standards")
     assert isinstance(standards, list)
-    assert len(standards) == 22, f"expected 22 rows, found {len(standards)}"
+    assert len(standards) == 23, f"expected 23 rows, found {len(standards)}"
     prior_actives = {
         "otdp": "0.2.4",
         "registry": "0.1.3",
@@ -191,20 +188,20 @@ def test_train_sync_family_is_a_pure_addition() -> None:
         "classref 0.1.0 kept its active marker after the train"
     )
     assert retained_row.get("status") == "retained"
-    # This train's own multi-serving flip: classref 0.5.0 goes retained
-    # exactly the 0.4.0/0.3.0/0.2.0/0.1.0 way (one ACTIVE row per id; the
-    # prior version's bytes stay carried, its marker does not).
-    classref_prior = _train_row(lock, "plugin-ui-class-reference", "0.5.0")
-    assert classref_prior is not None, "classref 0.5.0 dropped from the lock"
+    # This train's own multi-serving flip: classref 0.6.0 goes retained
+    # exactly the 0.5.0/0.4.0/0.3.0/0.2.0/0.1.0 way (one ACTIVE row per id;
+    # the prior version's bytes stay carried, its marker does not).
+    classref_prior = _train_row(lock, "plugin-ui-class-reference", "0.6.0")
+    assert classref_prior is not None, "classref 0.6.0 dropped from the lock"
     assert classref_prior.get("active") is False, (
-        "classref 0.5.0 kept its active marker beside 0.6.0"
+        "classref 0.6.0 kept its active marker beside 0.7.0"
     )
     assert classref_prior.get("status") == "retained"
     # The #556 train's flip stays: 0.4.0 remains retained beside 0.5.0.
     classref_prior_prior = _train_row(lock, "plugin-ui-class-reference", "0.4.0")
     assert classref_prior_prior is not None, "classref 0.4.0 dropped from the lock"
     assert classref_prior_prior.get("active") is False, (
-        "classref 0.4.0 kept its active marker beside 0.6.0"
+        "classref 0.4.0 kept its active marker beside 0.7.0"
     )
     assert classref_prior_prior.get("status") == "retained"
     # The #450 train's own multi-serving flip: interface 0.1.0 goes
@@ -223,8 +220,8 @@ def test_train_sync_family_is_a_pure_addition() -> None:
         "the digest-frozen bytes, not this lock)"
     )
     retained = [row for row in standards if row.get("active") is False]
-    assert len(retained) == 15, (
-        f"expected 15 retained rows (the post-train posture), found {len(retained)}"
+    assert len(retained) == 16, (
+        f"expected 16 retained rows (the post-train posture), found {len(retained)}"
     )
 
 
