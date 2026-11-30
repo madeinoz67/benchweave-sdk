@@ -38,7 +38,14 @@
         "routes",
         "route",
         "open_all"
-      ]
+      ],
+      "plot": {
+        "kind": "digital_lanes",
+        "over_slot": "routes",
+        "group_size": 8,
+        "group_label_pattern": "D{first}-D{last}",
+        "group_radix": "hex"
+      }
     },
     {
       "id": "device-features",
@@ -87,12 +94,21 @@
   ],
   "expect": {
     "components": {
+      "digital-lanes": {
+        "count": "1",
+        "per_page": "routing",
+        "attribute": {
+          "data-bw-lane-kind=channel": "{n_lanes}",
+          "data-bw-lane-kind=group": "{n_groups}",
+          "data-bw-lane-kind=decoder": "{n_decoders}"
+        }
+      },
       "data-table": {
         "count": "1",
         "per_page": "routing"
       },
       "button": {
-        "count": "{n_run_actions}",
+        "count": "2",
         "per_page": "routing"
       },
       "panel": {

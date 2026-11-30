@@ -49,16 +49,14 @@ def _active_family() -> dict[str, tuple[str, dict[str, Any]]]:
         document = json.loads(path.read_text())
         if not isinstance(document, dict) or "profile_id" not in document:
             continue  # the family schema files also match the glob
-        family[str(document["profile_id"])] = (
-            path.stem.removeprefix("class-"), document
-        )
+        family[str(document["profile_id"])] = (path.stem.removeprefix("class-"), document)
     return family
 
 
 FAMILY = _active_family()
 #: The current family's size, stated over the discovery (a class landing
 #: in the corpus reds the equality and owes its own arm family).
-FAMILY_SIZE = 8
+FAMILY_SIZE = 12
 
 
 def _raw(document: dict[str, Any]) -> bytes:
@@ -74,9 +72,7 @@ def _build(profile_id: str, destination: Path) -> tuple[Path, Any]:
         if profile_id == "otdp.logic_analyser/1.0.0"
         else f"descriptor-{slug}.json"
     )
-    project, derived = build_classref_project(
-        destination, fixture, profile_id=profile_id
-    )
+    project, derived = build_classref_project(destination, fixture, profile_id=profile_id)
     return project, derived
 
 
@@ -158,55 +154,69 @@ def _strip_spec(profile_id: str) -> tuple[str, str, Any]:
     readings_page = _readings_page_id(reference)
     plot_page = _plot_page_id(reference)
     if profile_id == "otdp.logic_analyser/1.0.0":
+
         def strip_run(manifest: dict[str, Any]) -> None:
             page = _layout_page(manifest, "capture")
-            page["sections"] = [
-                section
-                for section in page["sections"]
-                if section["id"] != "run"
-            ]
+            page["sections"] = [section for section in page["sections"] if section["id"] != "run"]
+
         return "button", "capture", strip_run
     if profile_id == "otdp.daq/1.0.0":
+
         def strip_run(manifest: dict[str, Any]) -> None:
             page = _layout_page(manifest, "capture")
-            page["sections"] = [
-                section
-                for section in page["sections"]
-                if section["id"] != "run"
-            ]
+            page["sections"] = [section for section in page["sections"] if section["id"] != "run"]
+
         return "button", "capture", strip_run
+    if profile_id == "otdp.switch_matrix/1.0.0":
+        # The routing class renders a digital-lanes route-state plot on its
+        # routing page (the page template places it; the layout has no
+        # plot_ref), so the primary surface is that plot: strip it and the
+        # count detector reds digital-lanes.
+        def strip_lanes(manifest: dict[str, Any]) -> None:
+            page = _page(manifest, "routing")
+            page.pop("plots", None)
+
+        return "digital-lanes", "routing", strip_lanes
     if profile_id == "otdp.function_generator/1.0.0":
+
         def strip_table(manifest: dict[str, Any]) -> None:
             page = _layout_page(manifest, "configuration")
             for section in page["sections"]:
                 section["children"] = [
-                    node
-                    for node in section["children"]
-                    if node.get("kind") != "data-table"
+                    node for node in section["children"] if node.get("kind") != "data-table"
                 ]
+
         return "data-table", "configuration", strip_table
     if readings_page is not None:
         if profile_id == "otdp.dmm/1.0.0":
+
             def strip_tiles(manifest: dict[str, Any]) -> None:
                 page = _page(manifest, readings_page)
                 page["bindings"] = []
                 page.pop("plots", None)
+
             return "reading-tile", readings_page, strip_tiles
         if profile_id == "otdp.dc_psu/1.0.0":
+
             def strip_tiles_and_plot(manifest: dict[str, Any]) -> None:
                 page = _page(manifest, readings_page)
                 page["bindings"] = []
                 page.pop("plots", None)
+
             return "reading-tile", readings_page, strip_tiles_and_plot
         assert plot_page is not None
+
         def strip_plot(manifest: dict[str, Any]) -> None:
             page = _page(manifest, plot_page)
             page.pop("plots", None)
+
         return "engineering-plot", plot_page, strip_plot
     assert plot_page is not None
+
     def strip_plot(manifest: dict[str, Any]) -> None:
         page = _page(manifest, plot_page)
         page.pop("plots", None)
+
     return "engineering-plot", plot_page, strip_plot
 
 
@@ -216,10 +226,7 @@ def _flip_count(reference: dict[str, Any]) -> dict[str, Any]:
     (``1`` → ``2`` on a data-table row)."""
     mutated = json.loads(json.dumps(reference))
     components = mutated["expect"]["components"]
-    name, row = next(
-        (name, row) for name, row in components.items()
-        if str(row["count"]).isdigit()
-    )
+    name, row = next((name, row) for name, row in components.items() if str(row["count"]).isdigit())
     row["count"] = str(int(row["count"]) + 1)
     return mutated
 
@@ -262,17 +269,12 @@ def test_clean_arm_renders_green(profile_id: str, tmp_path: Path) -> None:
     assert reference is not None
     report = verify_ui(project, reference=reference)
     assert report.clean, [f"{f.code}: {f.detail}" for f in report.findings]
-    birth_ids = {
-        row["expectation_id"] for row in derived.declaration["deviations"]
-    }
+    birth_ids = {row["expectation_id"] for row in derived.declaration["deviations"]}
     # MOVED DELIBERATELY 2026-10-25 (#556 B4, V6 layer 3): the fixture's
     # unclaimed staged actions gain their settings residual rows on the
     # REPORTED channel — expected alongside the birth ledger's rows, both
     # computed from the derivation, never literals.
-    residual_rows = {
-        f"{row.kind} {row.member}: {row.detail}"
-        for row in derived.residual_members
-    }
+    residual_rows = {f"{row.kind} {row.member}: {row.detail}" for row in derived.residual_members}
     assert set(report.reported_deviations) == birth_ids | residual_rows, (
         sorted(report.reported_deviations),
         sorted(birth_ids | residual_rows),
@@ -293,10 +295,9 @@ def test_strip_falsifier_reds_typed(profile_id: str, tmp_path: Path) -> None:
     assert reference is not None
     report = verify_ui(project, reference=reference)
     typed = [
-        f for f in report.findings
-        if f.code == "classref_gate_missing" and f.detail.startswith(
-            f"{surface} on {page_id}:"
-        )
+        f
+        for f in report.findings
+        if f.code == "classref_gate_missing" and f.detail.startswith(f"{surface} on {page_id}:")
     ]
     assert typed, [f"{f.code}: {f.detail}" for f in report.findings]
 
@@ -309,12 +310,9 @@ def test_reference_side_count_flip_kills(profile_id: str, tmp_path: Path) -> Non
     project, _derived = _build(profile_id, tmp_path / "flip")
     _slug, reference = FAMILY[profile_id]
     report = verify_ui(project, reference=_flip_count(reference))
-    assert not report.clean, [
-        f"{f.code}: {f.detail}" for f in report.findings
-    ]
+    assert not report.clean, [f"{f.code}: {f.detail}" for f in report.findings]
     assert any(
-        f.code in ("classref_gate_missing", "classref_gate_excess")
-        for f in report.findings
+        f.code in ("classref_gate_missing", "classref_gate_excess") for f in report.findings
     ), [f"{f.code}: {f.detail}" for f in report.findings]
 
 
@@ -342,22 +340,16 @@ def test_red_sanity_neutralized_detector(
     _surface, _page_id, mutate = _strip_spec(profile_id)
     project, _derived = _build(profile_id, tmp_path / "sanity")
     _rewrite_manifest(project, mutate)
-    monkeypatch.setattr(
-        gate_module, "_assert_expect", lambda *a, **k: ([], [])
-    )
-    monkeypatch.setattr(
-        gate_module, "_data_table_surface_findings", lambda *a, **k: []
-    )
-    monkeypatch.setattr(
-        gate_module, "_reading_surface_findings", lambda *a, **k: []
-    )
+    monkeypatch.setattr(gate_module, "_assert_expect", lambda *a, **k: ([], []))
+    monkeypatch.setattr(gate_module, "_data_table_surface_findings", lambda *a, **k: [])
+    monkeypatch.setattr(gate_module, "_reading_surface_findings", lambda *a, **k: [])
     reference = find_reference(profile_id)
     assert reference is not None
     report = verify_ui(project, reference=reference)
     component = [
-        f for f in report.findings if f.code in (
-            "classref_gate_missing", "classref_gate_excess"
-        ) and " on " in f.detail
+        f
+        for f in report.findings
+        if f.code in ("classref_gate_missing", "classref_gate_excess") and " on " in f.detail
     ]
     assert not component, [f"{f.code}: {f.detail}" for f in report.findings]
 
@@ -373,24 +365,18 @@ def test_smu_sweep_block_surfaces_reported(tmp_path: Path) -> None:
     package = next((project / "src").iterdir())
     sweep_slugs = ("configure_sweep", "arm", "trigger", "fetch", "abort")
     sweep = [
-        urn for urn in derived.control_plan
-        if urn.startswith("otdp.smu.")
-        and urn.split("/")[0].rsplit(".", 1)[-1] in sweep_slugs
+        urn
+        for urn in derived.control_plan
+        if urn.startswith("otdp.smu.") and urn.split("/")[0].rsplit(".", 1)[-1] in sweep_slugs
     ]
-    assert {urn.split("/")[0].rsplit(".", 1)[-1] for urn in sweep} == set(
-        sweep_slugs
-    )
-    assert all(
-        derived.control_plan[urn]["page"] == "device-features"
-        for urn in sweep
-    ), {urn: derived.control_plan[urn]["page"] for urn in sweep}
+    assert {urn.split("/")[0].rsplit(".", 1)[-1] for urn in sweep} == set(sweep_slugs)
+    assert all(derived.control_plan[urn]["page"] == "device-features" for urn in sweep), {
+        urn: derived.control_plan[urn]["page"] for urn in sweep
+    }
     declared = [urn for urn in sweep if not urn.split("/")[0].endswith(".abort")]
-    declaration = json.loads(
-        (package / "ui" / "class-reference.json").read_bytes()
-    )
+    declaration = json.loads((package / "ui" / "class-reference.json").read_bytes())
     declaration["deviations"].extend(
-        {"expectation_id": urn, "reason": "sweep block deferred as a unit"}
-        for urn in declared
+        {"expectation_id": urn, "reason": "sweep block deferred as a unit"} for urn in declared
     )
     (package / "ui" / "class-reference.json").write_bytes(_raw(declaration))
     report = verify_ui(project, reference=find_reference("otdp.smu/1.0.0"))
@@ -399,9 +385,7 @@ def test_smu_sweep_block_surfaces_reported(tmp_path: Path) -> None:
     abort_urn = next(urn for urn in sweep if urn.split("/")[0].endswith(".abort"))
     assert abort_urn not in report.reported_deviations
     pages = [str(page["id"]) for page in derived.manifest["pages"]]
-    censused = {
-        page: census(html) for page, html in render_pages(project, pages).items()
-    }
+    censused = {page: census(html) for page, html in render_pages(project, pages).items()}
     assert sum(seen["plots"] for seen in censused.values()) == 1
     assert censused["output"]["data_tables"] == 1
     assert censused["device-features"]["data_tables"] == 0
@@ -410,17 +394,11 @@ def test_smu_sweep_block_surfaces_reported(tmp_path: Path) -> None:
 def test_function_generator_renders_no_plot_and_no_tile(tmp_path: Path) -> None:
     """The measurement-free class: no plot and no reading tile renders
     anywhere; the configuration page owns the one data table."""
-    project, derived = _build(
-        "otdp.function_generator/1.0.0", tmp_path / "fgen"
-    )
-    report = verify_ui(
-        project, reference=find_reference("otdp.function_generator/1.0.0")
-    )
+    project, derived = _build("otdp.function_generator/1.0.0", tmp_path / "fgen")
+    report = verify_ui(project, reference=find_reference("otdp.function_generator/1.0.0"))
     assert report.clean, [f"{f.code}: {f.detail}" for f in report.findings]
     pages = [str(page["id"]) for page in derived.manifest["pages"]]
-    censused = {
-        page: census(html) for page, html in render_pages(project, pages).items()
-    }
+    censused = {page: census(html) for page, html in render_pages(project, pages).items()}
     assert sum(seen["plots"] for seen in censused.values()) == 0
     assert sum(seen["readings"] for seen in censused.values()) == 0
     assert censused["configuration"]["data_tables"] == 1
@@ -453,9 +431,7 @@ def _m400_project(destination: Path) -> tuple[Path, Any]:
         "member-declaration-m400.json",
         "meridian-actions.json",
     ):
-        (package / pin).write_bytes(
-            (FIXTURES / pin).read_bytes()
-        )
+        (package / pin).write_bytes((FIXTURES / pin).read_bytes())
     return project, derived
 
 
@@ -515,9 +491,7 @@ def test_the_logic_analyser_table_strip_reds_without_an_expect_row(
     deviation — so stripping every configuration table left the gate clean.
     The minted-surface comparison owes nothing to either: the derivation
     minted the surface, the render dropped it, the gate reds."""
-    project, derived = _build(
-        "otdp.logic_analyser/1.0.0", tmp_path / "strip-tables"
-    )
+    project, derived = _build("otdp.logic_analyser/1.0.0", tmp_path / "strip-tables")
     minted = [
         (p["page_id"], n["binding_id"])
         for p in derived.layout_block["pages"]
@@ -528,21 +502,15 @@ def test_the_logic_analyser_table_strip_reds_without_an_expect_row(
     assert minted, "the fixture derives at least one data-table surface"
 
     def strip_tables(manifest: dict[str, Any]) -> None:
-        for page in manifest["extensions"][
-            "plugin-ui-class-reference:layout"
-        ]["pages"]:
+        for page in manifest["extensions"]["plugin-ui-class-reference:layout"]["pages"]:
             for section in page["sections"]:
                 section["children"] = [
-                    node
-                    for node in section.get("children", [])
-                    if node.get("kind") != "data-table"
+                    node for node in section.get("children", []) if node.get("kind") != "data-table"
                 ]
 
     _rewrite_manifest(project, strip_tables)
     _check_ui_clean(project, derived)
-    report = verify_ui(
-        project, reference=find_reference("otdp.logic_analyser/1.0.0")
-    )
+    report = verify_ui(project, reference=find_reference("otdp.logic_analyser/1.0.0"))
     details = [f.detail for f in report.findings]
     for page_id, binding in minted:
         assert (
@@ -558,19 +526,13 @@ def test_table_surface_red_sanity_neutralized_detector(
     neutralized (findings forced empty), the logic_analyser strip mutant's
     per-surface findings VANISH — the red rode the minted-vs-served set
     comparison, not incidental breakage."""
-    project, _derived = _build(
-        "otdp.logic_analyser/1.0.0", tmp_path / "sanity-tables"
-    )
+    project, _derived = _build("otdp.logic_analyser/1.0.0", tmp_path / "sanity-tables")
 
     def strip_tables(manifest: dict[str, Any]) -> None:
-        for page in manifest["extensions"][
-            "plugin-ui-class-reference:layout"
-        ]["pages"]:
+        for page in manifest["extensions"]["plugin-ui-class-reference:layout"]["pages"]:
             for section in page["sections"]:
                 section["children"] = [
-                    node
-                    for node in section.get("children", [])
-                    if node.get("kind") != "data-table"
+                    node for node in section.get("children", []) if node.get("kind") != "data-table"
                 ]
 
     _rewrite_manifest(project, strip_tables)
@@ -582,11 +544,7 @@ def test_table_surface_red_sanity_neutralized_detector(
     reference = find_reference("otdp.logic_analyser/1.0.0")
     assert reference is not None
     report = verify_ui(project, reference=reference)
-    surface = [
-        f
-        for f in report.findings
-        if "the derivation mints this surface" in f.detail
-    ]
+    surface = [f for f in report.findings if "the derivation mints this surface" in f.detail]
     assert not surface, [f"{f.code}: {f.detail}" for f in surface]
 
 
@@ -630,11 +588,7 @@ def test_smu_class_run_verbs_are_not_settings_members(tmp_path: Path) -> None:
         find_reference("otdp.smu/1.0.0"),
         descriptor_path=scratch / "descriptor.json",
     )
-    members = {
-        row.member
-        for row in derived.residual_members
-        if row.kind == "settings member"
-    }
+    members = {row.member for row in derived.residual_members if row.kind == "settings member"}
     assert "otdp.smu.arm/1.0.0" not in members, sorted(members)
     assert "otdp.smu.fetch/1.0.0" not in members, sorted(members)
     assert staged_urn in members, sorted(members)
