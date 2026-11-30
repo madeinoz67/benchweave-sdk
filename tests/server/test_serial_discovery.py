@@ -13,15 +13,47 @@ import asyncio
 import json
 import os
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from helpers_render_stage import RenderStage
 
 from benchweave_sdk_server.seam import StandaloneSeam
 from benchweave_sdk_server.security import GuardPolicy, new_token
 from benchweave_sdk_server.session import load_plugin_project
+
+# --- shared scaffold stage (issue #637, impl tranche) -----------------------
+#
+# Every arm here renders the SAME scaffold key (package ``example_plugin``,
+# ``with_ui=False``, default provider transport) and then edits the descriptor
+# or adapter on that tree; no arm asserts a process-boundary property of the
+# scaffold. Two fresh renders of the key were measured byte-identical over the
+# whole tree (probe: #637 impl-tranche evidence). The module renders the key
+# ONCE into an immutable, module-scoped stage with the real ``create_project``
+# and gives every test a writable copy, so the edits land only on that copy.
+# The stage root is module-scoped, so ``-n auto`` workers each build one stage
+# of their own. See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("serial-discovery-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
+
+
+def _scaffold(destination: Path) -> Path:
+    """A writable per-test copy of the staged ``example_plugin`` render."""
+    _STAGE.copy_to(destination, "example_plugin")
+    return destination
 
 
 class LoopbackPort:
@@ -92,9 +124,7 @@ def _scan_fixture(tmp_path: Path) -> dict[str, Any]:
     """The AR-4 fixture: four candidates, two answering with the
     descriptor's identity, one foreign, one silent."""
     project = tmp_path / "proj"
-    from benchweave_sdk.scaffold import create_project
-
-    create_project(project, "example_plugin")
+    _scaffold(project)
     descriptor_path = project / "src" / "example_plugin" / "descriptor.json"
     document = json.loads(descriptor_path.read_text())
     document["transport"]["settings"]["x-standalone-usb-vid"] = "1a86"
@@ -476,10 +506,9 @@ def test_a_candidate_without_a_usb_serial_serves_an_honest_null(tmp_path: Path) 
     ``serial_number`` is None) serves ``usb_serial: null`` — honest null,
     never a fabricated serial or an empty string."""
     project = tmp_path / "proj"
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.serial import SerialPortHooks, discover_serial_devices
 
-    create_project(project, "example_plugin")
+    _scaffold(project)
     plugin = load_plugin_project(project)
     port = LoopbackPort(replies={b"ID?\n": _MATCHING})
     hooks = SerialPortHooks(
@@ -602,13 +631,12 @@ def test_an_unparseable_usb_hint_refuses_loudly(tmp_path: Path) -> None:
     discovery with zero diagnostics. The declaration is now a loud typed
     refusal naming the value: fail-closed as before, but VISIBLE."""
     project = tmp_path / "proj"
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.serial import (
         SerialPortHooks,
         discover_serial_devices,
     )
 
-    create_project(project, "example_plugin")
+    _scaffold(project)
     descriptor_path = project / "src" / "example_plugin" / "descriptor.json"
     document = json.loads(descriptor_path.read_text())
     document["transport"]["settings"]["x-standalone-usb-vid"] = "zz"
@@ -672,11 +700,10 @@ def test_an_unmarked_adapter_is_omitted_with_a_diagnostic(
     conformance refusal."""
     import logging
 
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.serial import SerialPortHooks, discover_serial_devices
 
     project = tmp_path / "proj"
-    create_project(project, "example_plugin")
+    _scaffold(project)
     descriptor_path = project / "src" / "example_plugin" / "descriptor.json"
     document = json.loads(descriptor_path.read_text())
     document["transport"]["settings"]["x-standalone-usb-vid"] = "1a86"
