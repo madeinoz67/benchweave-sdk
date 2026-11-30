@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from helpers_render_stage import RenderStage
 
 from benchweave_sdk_server.cli import cli as server_cli
 from benchweave_sdk_server.library import CaptureLibrary
@@ -42,6 +44,32 @@ from benchweave_sdk_server.retention import (
     record,
     sweep_plan,
 )
+
+# --- shared scaffold stage (issue #637, impl tranche) -----------------------
+#
+# ``_captures_app`` renders the SAME scaffold key (package
+# ``pagecheck_plugin``, ``with_ui=False``, default provider transport) for
+# every test that builds a mock-transport host, and then builds the app over
+# it; no arm asserts a process-boundary property of the scaffold. Two fresh
+# renders of the key were measured byte-identical over the whole tree (probe:
+# #637 impl-tranche evidence). The module renders the key ONCE into an
+# immutable, module-scoped stage with the real ``create_project`` and gives
+# every test a writable copy. The one ``servecheck_plugin`` render is a
+# single-use key and stays a fresh render. The stage root is module-scoped, so
+# ``-n auto`` workers each build one stage of their own. See
+# ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("retention-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
 
 NOW = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 
@@ -1242,7 +1270,6 @@ def _write_corpus_device_aware(root: Path) -> None:
 
 def _captures_app(tmp_path: Path, *, rules: bool = True):
     """A mock-transport host over the corpus with the app built on it."""
-    from benchweave_sdk.scaffold import create_project
     from benchweave_sdk_server.seam import StandaloneSeam
     from benchweave_sdk_server.security import GuardPolicy, new_token
     from benchweave_sdk_server.session import load_plugin_project, mock_plugin_session
@@ -1251,7 +1278,7 @@ def _captures_app(tmp_path: Path, *, rules: bool = True):
     root = tmp_path / "captures"
     _write_corpus_device_aware(root)
     project_root = tmp_path / "proj"
-    create_project(project_root, "pagecheck_plugin")
+    _STAGE.copy_to(project_root, "pagecheck_plugin")
     loaded = load_plugin_project(project_root)
     retention = load_config(_rules_file(tmp_path)) if rules else None
     seam = StandaloneSeam(
