@@ -163,17 +163,19 @@ def test_train_sync_family_is_a_pure_addition() -> None:
     (#541 s2) adds the classref 0.4.0 row beside the retained 0.3.0 —
     19 -> 20; the #556 train added the classref 0.5.0 row beside the
     retained 0.4.0 — 20 -> 21; the #560 train added the classref 0.6.0
-    row beside the retained 0.5.0 — 21 -> 22; this train (#646) adds the
-    classref 0.7.0 row beside the retained 0.6.0 — 22 -> 23."""
+    row beside the retained 0.5.0 — 21 -> 22; the #646 train added the
+    classref 0.7.0 row beside the retained 0.6.0 — 22 -> 23; this train
+    (#395) adds the interface 0.1.2 row beside the retained 0.1.1 —
+    23 -> 24, and interface 0.1.1 moves from active to retained."""
     lock = _train_lock()
     standards = lock.get("standards")
     assert isinstance(standards, list)
-    assert len(standards) == 23, f"expected 23 rows, found {len(standards)}"
+    assert len(standards) == 24, f"expected 24 rows, found {len(standards)}"
     prior_actives = {
         "otdp": "0.2.4",
         "registry": "0.1.3",
         "execution": "0.2.0",
-        "interface": "0.1.1",
+        "interface": "0.1.2",
         "plugin-ui": "0.4.0",
         "plugin-ui-preview": "0.2.0",
     }
@@ -210,9 +212,17 @@ def test_train_sync_family_is_a_pure_addition() -> None:
     interface_prior = _train_row(lock, "interface", "0.1.0")
     assert interface_prior is not None, "interface 0.1.0 dropped from the lock"
     assert interface_prior.get("active") is False, (
-        "interface 0.1.0 kept its active marker beside 0.1.1"
+        "interface 0.1.0 kept its active marker beside 0.1.2"
     )
     assert interface_prior.get("status") == "retained"
+    # This train's own multi-serving flip: interface 0.1.1 goes retained
+    # beside 0.1.2 exactly the 0.1.0 way.
+    interface_prior_prior = _train_row(lock, "interface", "0.1.1")
+    assert interface_prior_prior is not None, "interface 0.1.1 dropped from the lock"
+    assert interface_prior_prior.get("active") is False, (
+        "interface 0.1.1 kept its active marker beside 0.1.2"
+    )
+    assert interface_prior_prior.get("status") == "retained"
     consumed = _train_row(lock, "plugin-ui", "0.3.1")
     assert consumed is None, (
         "plugin-ui 0.3.1 stayed in the lock — the single-serving family's "
@@ -220,8 +230,8 @@ def test_train_sync_family_is_a_pure_addition() -> None:
         "the digest-frozen bytes, not this lock)"
     )
     retained = [row for row in standards if row.get("active") is False]
-    assert len(retained) == 16, (
-        f"expected 16 retained rows (the post-train posture), found {len(retained)}"
+    assert len(retained) == 17, (
+        f"expected 17 retained rows (the post-train posture), found {len(retained)}"
     )
 
 
