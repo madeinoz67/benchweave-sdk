@@ -1,0 +1,182 @@
+{
+  "contract_version": "0.7.0",
+  "profile_id": "otdp.vna/1.0.0",
+  "title": "Vector network analyser",
+  "targets": {
+    "plugin_ui": ">=0.4.0"
+  },
+  "slots": {
+    "ports": {
+      "kind": "channels",
+      "where_role": "rf_port",
+      "key": "id",
+      "label": "label"
+    },
+    "sweep": {
+      "kind": "dataset",
+      "action": "otdp.vna.fetch/1.0.0",
+      "schema_source": "output_measurement",
+      "host_supplied": [
+        "acquisition_id"
+      ]
+    },
+    "configure": {
+      "kind": "configuration",
+      "action": "otdp.vna.configure/1.0.0",
+      "schema_source": "input_schema"
+    },
+    "arm": {
+      "kind": "procedure",
+      "action": "otdp.vna.arm/1.0.0",
+      "host_supplied": [
+        "configuration_id",
+        "acquisition_id"
+      ]
+    },
+    "abort": {
+      "kind": "procedure",
+      "action": "otdp.vna.abort/1.0.0",
+      "host_supplied": [
+        "acquisition_id"
+      ]
+    },
+    "trigger": {
+      "kind": "procedure",
+      "action": "otdp.vna.trigger/1.0.0",
+      "when_declared": true,
+      "host_supplied": [
+        "acquisition_id"
+      ]
+    },
+    "vendor_actions": {
+      "kind": "vendor_actions"
+    }
+  },
+  "pages": [
+    {
+      "id": "sweep",
+      "title": "Sweep",
+      "kind": "dataset",
+      "binding_slots": [
+        "sweep",
+        "arm",
+        "abort",
+        "trigger"
+      ],
+      "plot": {
+        "kind": "time_series",
+        "over_slot": "sweep",
+        "series": "numeric_variables"
+      }
+    },
+    {
+      "id": "configuration",
+      "title": "Configuration",
+      "kind": "configuration",
+      "binding_slots": [
+        "configure"
+      ]
+    },
+    {
+      "id": "device-features",
+      "title": "Device features",
+      "kind": "configuration",
+      "binding_slots": [
+        "vendor_actions"
+      ],
+      "vendor_features": true
+    }
+  ],
+  "layouts": [
+    {
+      "page_id": "sweep",
+      "sections": [
+        {
+          "id": "traces",
+          "title": "S-parameters",
+          "surface": "recessed",
+          "span": 12,
+          "children": [
+            {
+              "plot_index": 0
+            }
+          ]
+        },
+        {
+          "id": "run",
+          "title": "Run",
+          "surface": "raised",
+          "span": 12,
+          "children": [
+            {
+              "binding_id": "arm",
+              "kind": "button"
+            },
+            {
+              "binding_id": "abort",
+              "kind": "button"
+            },
+            {
+              "binding_id": "trigger",
+              "kind": "button"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "components": {
+      "engineering-plot": {
+        "count": "1",
+        "per_page": "sweep"
+      },
+      "button": {
+        "count": "{n_run_actions}",
+        "per_page": "sweep"
+      },
+      "data-table": {
+        "count": "1"
+      },
+      "panel": {
+        "count": "{n_pages}"
+      },
+      "mode-banner": {
+        "count": "1",
+        "per_page": "*"
+      }
+    },
+    "controls": {
+      "otdp.vna.configure/1.0.0": "preset",
+      "otdp.vna.arm/1.0.0": "staging",
+      "otdp.vna.abort/1.0.0": "button",
+      "otdp.vna.trigger/1.0.0": "button"
+    },
+    "forbid": [
+      "confirm-wrapped-run-action",
+      "color-role-hint-on-lane",
+      "untraceable-lane-label",
+      "intermediated-energy-removing-action"
+    ]
+  },
+  "cannot_derive": [
+    {
+      "id": "sweep-settings",
+      "aspect": "the frequency span, points, IF bandwidth, power and calibration selection surface",
+      "reason": "configure's frequency and calibration objects are inexpressible at L2; configure is preset-mediated at birth; presets are commissioned evidence (A02)",
+      "author_action": "author ui/presets/*.json via check-preset; the expander emits the scaffold"
+    },
+    {
+      "id": "calibration-state",
+      "aspect": "the calibration-state and error-correction context line",
+      "reason": "calibration state is runtime data the device reports, not structure the reference authors",
+      "author_action": "host composition from the device's calibration-state field"
+    },
+    {
+      "id": "channel-names",
+      "aspect": "port names beyond descriptor labels",
+      "reason": "the descriptor owns channel identity",
+      "author_action": "label channels in the descriptor"
+    }
+  ]
+}

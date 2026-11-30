@@ -1,0 +1,182 @@
+{
+  "contract_version": "0.7.0",
+  "profile_id": "otdp.spectrum_analyser/1.0.0",
+  "title": "Spectrum analyser",
+  "targets": {
+    "plugin_ui": ">=0.4.0"
+  },
+  "slots": {
+    "ports": {
+      "kind": "channels",
+      "where_role": "rf_input",
+      "key": "id",
+      "label": "label"
+    },
+    "sweep": {
+      "kind": "dataset",
+      "action": "otdp.spectrum_analyser.fetch/1.0.0",
+      "schema_source": "output_measurement",
+      "host_supplied": [
+        "acquisition_id"
+      ]
+    },
+    "configure": {
+      "kind": "configuration",
+      "action": "otdp.spectrum_analyser.configure/1.0.0",
+      "schema_source": "input_schema"
+    },
+    "arm": {
+      "kind": "procedure",
+      "action": "otdp.spectrum_analyser.arm/1.0.0",
+      "host_supplied": [
+        "configuration_id",
+        "acquisition_id"
+      ]
+    },
+    "abort": {
+      "kind": "procedure",
+      "action": "otdp.spectrum_analyser.abort/1.0.0",
+      "host_supplied": [
+        "acquisition_id"
+      ]
+    },
+    "trigger": {
+      "kind": "procedure",
+      "action": "otdp.spectrum_analyser.trigger/1.0.0",
+      "when_declared": true,
+      "host_supplied": [
+        "acquisition_id"
+      ]
+    },
+    "vendor_actions": {
+      "kind": "vendor_actions"
+    }
+  },
+  "pages": [
+    {
+      "id": "sweep",
+      "title": "Sweep",
+      "kind": "dataset",
+      "binding_slots": [
+        "sweep",
+        "arm",
+        "abort",
+        "trigger"
+      ],
+      "plot": {
+        "kind": "time_series",
+        "over_slot": "sweep",
+        "series": "numeric_variables"
+      }
+    },
+    {
+      "id": "configuration",
+      "title": "Configuration",
+      "kind": "configuration",
+      "binding_slots": [
+        "configure"
+      ]
+    },
+    {
+      "id": "device-features",
+      "title": "Device features",
+      "kind": "configuration",
+      "binding_slots": [
+        "vendor_actions"
+      ],
+      "vendor_features": true
+    }
+  ],
+  "layouts": [
+    {
+      "page_id": "sweep",
+      "sections": [
+        {
+          "id": "trace",
+          "title": "Trace",
+          "surface": "recessed",
+          "span": 12,
+          "children": [
+            {
+              "plot_index": 0
+            }
+          ]
+        },
+        {
+          "id": "run",
+          "title": "Run",
+          "surface": "raised",
+          "span": 12,
+          "children": [
+            {
+              "binding_id": "arm",
+              "kind": "button"
+            },
+            {
+              "binding_id": "abort",
+              "kind": "button"
+            },
+            {
+              "binding_id": "trigger",
+              "kind": "button"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "components": {
+      "engineering-plot": {
+        "count": "1",
+        "per_page": "sweep"
+      },
+      "button": {
+        "count": "{n_run_actions}",
+        "per_page": "sweep"
+      },
+      "data-table": {
+        "count": "1"
+      },
+      "panel": {
+        "count": "{n_pages}"
+      },
+      "mode-banner": {
+        "count": "1",
+        "per_page": "*"
+      }
+    },
+    "controls": {
+      "otdp.spectrum_analyser.configure/1.0.0": "preset",
+      "otdp.spectrum_analyser.arm/1.0.0": "staging",
+      "otdp.spectrum_analyser.abort/1.0.0": "button",
+      "otdp.spectrum_analyser.trigger/1.0.0": "button"
+    },
+    "forbid": [
+      "confirm-wrapped-run-action",
+      "color-role-hint-on-lane",
+      "untraceable-lane-label",
+      "intermediated-energy-removing-action"
+    ]
+  },
+  "cannot_derive": [
+    {
+      "id": "sweep-settings",
+      "aspect": "the span, resolution bandwidth, reference level and detector selection surface",
+      "reason": "configure's span and detector objects are inexpressible at L2; configure is preset-mediated at birth; presets are commissioned evidence (A02)",
+      "author_action": "author ui/presets/*.json via check-preset; the expander emits the scaffold"
+    },
+    {
+      "id": "limit-line",
+      "aspect": "the limit line and its pass/fail shading",
+      "reason": "the limit value is commissioned policy over live trace data (A02)",
+      "author_action": "bench policy at commissioning; host composition draws the limit line"
+    },
+    {
+      "id": "channel-names",
+      "aspect": "port names beyond descriptor labels",
+      "reason": "the descriptor owns channel identity",
+      "author_action": "label channels in the descriptor"
+    }
+  ]
+}
