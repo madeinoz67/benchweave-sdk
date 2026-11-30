@@ -1,0 +1,133 @@
+{
+  "contract_version": "0.7.0",
+  "profile_id": "otdp.embedded_controller/1.0.0",
+  "title": "Embedded-controller telemetry and control",
+  "targets": {
+    "plugin_ui": ">=0.4.0"
+  },
+  "slots": {
+    "inputs": {
+      "kind": "channels",
+      "where_role": "measure",
+      "key": "id",
+      "label": "label"
+    },
+    "telemetry": {
+      "kind": "dataset",
+      "action": "otdp.embedded_controller.telemetry/1.0.0",
+      "schema_source": "output_measurement"
+    },
+    "control": {
+      "kind": "configuration",
+      "action": "otdp.embedded_controller.set_control/1.0.0",
+      "schema_source": "input_schema",
+      "when_declared": true
+    },
+    "vendor_actions": {
+      "kind": "vendor_actions"
+    }
+  },
+  "pages": [
+    {
+      "id": "telemetry",
+      "title": "Telemetry",
+      "kind": "dataset",
+      "binding_slots": [
+        "telemetry"
+      ],
+      "plot": {
+        "kind": "time_series",
+        "over_slot": "telemetry",
+        "series": "numeric_variables"
+      }
+    },
+    {
+      "id": "control",
+      "title": "Control",
+      "kind": "configuration",
+      "binding_slots": [
+        "control"
+      ]
+    },
+    {
+      "id": "device-features",
+      "title": "Device features",
+      "kind": "configuration",
+      "binding_slots": [
+        "vendor_actions"
+      ],
+      "vendor_features": true
+    }
+  ],
+  "layouts": [
+    {
+      "page_id": "telemetry",
+      "sections": [
+        {
+          "id": "trend",
+          "title": "Trend",
+          "surface": "recessed",
+          "span": 12,
+          "children": [
+            {
+              "plot_index": 0
+            }
+          ]
+        },
+        {
+          "id": "table",
+          "title": "Table",
+          "surface": "raised",
+          "span": 12,
+          "children": [
+            {
+              "binding_id": "telemetry",
+              "kind": "data-table"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "components": {
+      "data-table": {
+        "count": "1",
+        "per_page": "telemetry"
+      },
+      "engineering-plot": {
+        "count": "1",
+        "per_page": "telemetry"
+      },
+      "panel": {
+        "count": "{n_pages}"
+      },
+      "mode-banner": {
+        "count": "1",
+        "per_page": "*"
+      }
+    },
+    "controls": {
+      "otdp.embedded_controller.set_control/1.0.0": "staging"
+    },
+    "forbid": [
+      "confirm-wrapped-run-action",
+      "color-role-hint-on-lane",
+      "untraceable-lane-label"
+    ]
+  },
+  "cannot_derive": [
+    {
+      "id": "control-surface",
+      "aspect": "the per-control set_control target and value surface",
+      "reason": "set_control is preset-mediated at birth; presets are commissioned evidence (A02), so the derivation emits the scaffold and never invents control values",
+      "author_action": "author ui/presets/*.json via check-preset; the expander emits the scaffold"
+    },
+    {
+      "id": "channel-names",
+      "aspect": "telemetry channel names beyond descriptor labels",
+      "reason": "the descriptor owns channel identity",
+      "author_action": "label channels in the descriptor"
+    }
+  ]
+}
