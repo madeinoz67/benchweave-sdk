@@ -30,18 +30,43 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import math
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from helpers_render_stage import RenderStage
 
-from benchweave_sdk.scaffold import create_project
+# --- shared scaffold stage (issue #637, impl tranche) -----------------------
+#
+# Every arm in this module renders the SAME scaffold key (package
+# ``example_plugin``, ``with_ui=False``, default provider transport) and only
+# reads ``wire.py`` from the render; no arm asserts a process-boundary
+# property of the scaffold. Two fresh renders of that key were measured
+# byte-identical over the whole tree (probe: ``.verify/637-impl`` byte probe).
+# The module therefore renders the key ONCE into an immutable, module-scoped
+# stage with the real ``create_project`` and gives every test a writable copy,
+# so each test's ``__pycache__`` write lands on its copy, never on the stage.
+# The stage root is module-scoped, so ``-n auto`` workers each build one stage
+# of their own. See ``tests/helpers_render_stage.py``.
+
+_STAGE = RenderStage()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _render_stage_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """One scratch root per module (per xdist worker) for the shared stage."""
+    _STAGE.open(tmp_path_factory.mktemp("wire-helpers-render-stage"))
+    try:
+        yield
+    finally:
+        _STAGE.close()
 
 
 def _rendered_wire(tmp_path: Path) -> ModuleType:
-    """Import ``wire.py`` from a freshly rendered scaffold project."""
+    """Import ``wire.py`` from a writable copy of the staged scaffold render."""
     project = tmp_path / "example_plugin"
-    create_project(project, "example_plugin")
+    _STAGE.copy_to(project, "example_plugin")
     path = project / "src" / "example_plugin" / "wire.py"
     spec = importlib.util.spec_from_file_location("rendered_wire", path)
     assert spec is not None and spec.loader is not None
