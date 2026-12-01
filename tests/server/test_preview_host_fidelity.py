@@ -747,3 +747,157 @@ def test_the_lanes_css_stays_at_the_specificity_floor() -> None:
 
 # --- the AR-3 RED control is a REPORT-level proof (cp-backup revert of
 # --- plots.py) and lives in the run report, not the suite.
+
+
+# --- slice 2: a fixture capture feeds the composition (design §7 arm) ------------
+
+
+def test_fixture_capture_renders_byte_equal_to_the_package(
+    tmp_path: Path, lanes_project: Path, lanes_view: Any
+) -> None:
+    """Slice 2's §7 arm: a fixture with a 2-lane capture (states
+    ``0011x``-shaped, one decoder event) renders through the SAME AR-1
+    byte-parity over a DATA-BEARING declaration.
+
+    The expected declaration is built here from the capture's literals (never
+    by calling the production projection), and the actual render comes from
+    the production composition seam fed by the REAL loader
+    (``load_author_fixtures``). Byte equality is the whole claim.
+    """
+    from benchweave_ui_html.lanes import (
+        Cursor,
+        DecoderEvent,
+        LanesDeclaration,
+        LaneSpec,
+        compose_lanes,
+    )
+    from benchweave_ui_html.partials import render_lanes
+
+    from benchweave_sdk.fixtures import load_author_fixtures
+    from benchweave_sdk_server import plots
+
+    package = lanes_project / "src" / "example_plugin"
+    catalogue = json.loads((package / "binding-catalogue.json").read_text())
+    fixtures_dir = tmp_path / "captures"
+    fixtures_dir.mkdir()
+    samples = 16
+    states = {
+        "d0": "0011" + "x" * 12,
+        "d1": "1" * samples,
+        "d2": "x" * samples,
+        "d3": "z" * samples,
+    }
+    document = {
+        "contract_version": "0.2.1",
+        "id": "lanes-capture",
+        "title": "Lanes capture",
+        "description": "Synthetic lane capture",
+        "timestamp_strategy": "fixed",
+        "bindings": [
+            {
+                "id": "logic",
+                "value": None,
+                "unit": None,
+                "quality": "simulated",
+                "freshness_ms": 0,
+                "provenance": "Author fixture",
+            }
+        ],
+        "captures": [
+            {
+                "binding_id": "logic",
+                "samples": samples,
+                "sample_rate_hz": 1_000_000,
+                "trigger_s": 0.000004,
+                "cursors": [{"position_s": 0.000001}],
+                "lanes": [
+                    {"channel": name, "states": state}
+                    for name, state in states.items()
+                ],
+                "decoder_events": [
+                    {"start_s": 0.000002, "end_s": 0.000005, "payload": "A5"}
+                ],
+            }
+        ],
+        "permissions": ["observer"],
+        "lease_state": "none",
+        "approval_state": "not_required",
+        "unavailable_panels": [],
+        "expected_severity": "neutral",
+        "request_outcomes": [],
+    }
+    (fixtures_dir / "lanes-capture.json").write_text(
+        json.dumps(document), encoding="utf-8"
+    )
+    scenario = load_author_fixtures(fixtures_dir, catalogue)[0]
+    capture = scenario.captures[0]
+
+    actual = plots.plot_lanes_html(lanes_view, capture)
+
+    expected_declaration = LanesDeclaration(
+        title=lanes_view.title,
+        description=f"{lanes_view.title}: preview capture from fixture logic.",
+        lanes=(
+            LaneSpec(index=0, kind="channel", label="d0", states=tuple(states["d0"])),
+            LaneSpec(index=1, kind="channel", label="d1", states=tuple(states["d1"])),
+            LaneSpec(
+                index=2,
+                kind="channel",
+                label="d2",
+                states=tuple(states["d2"]),
+                hidden=True,
+            ),
+            LaneSpec(index=3, kind="channel", label="d3", states=tuple(states["d3"])),
+            LaneSpec(
+                index=4,
+                kind="group",
+                label="Bus AB",
+                members=("d0", "d1"),
+                bit_width=2,
+                radix="hex",
+            ),
+            LaneSpec(
+                index=5,
+                kind="group",
+                label="bus_ef",
+                members=("d2", "d3"),
+                bit_width=2,
+                radix="hex",
+            ),
+            LaneSpec(
+                index=6,
+                kind="decoder",
+                label="UART",
+                source_channel="d0",
+                events=(DecoderEvent(0.000002, 0.000005, "A5"),),
+            ),
+        ),
+        acquired=samples,
+        columns=plots.PLOT_COLUMNS,
+        axis_label="time",
+        axis_unit="s",
+        sample_rate_hz=1_000_000,
+        trigger_s=0.000004,
+        cursors=(Cursor(0.000001),),
+    )
+    expected = render_lanes(
+        compose_lanes(
+            expected_declaration,
+            {name: tuple(state) for name, state in states.items()},
+        )
+    )
+    assert actual == expected
+
+
+def test_dataset_binding_with_no_capture_renders_declared_structure(
+    lanes_view: Any,
+) -> None:
+    """Boundary: a dataset binding with NO capture block keeps rendering
+    declared structure — the omission is not a refusal and never becomes a
+    captured-empty figure."""
+    from benchweave_sdk_server import plots
+
+    html = plots.plot_lanes_html(lanes_view)
+    assert "Acquired 0 samples" in html
+    assert "preview capture from fixture" not in html
+

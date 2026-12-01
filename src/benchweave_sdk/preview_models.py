@@ -55,6 +55,51 @@ class SimulatedReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class CaptureLane:
+    """One channel lane's captured state string over the ``LaneState``
+    alphabet (``0``/``1``/``x``/``z``), keyed by the channel variable id."""
+
+    channel: str
+    states: str
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureCursor:
+    """One host-supplied cursor position in the capture's seconds axis."""
+
+    position_s: float
+    label: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureDecoderEvent:
+    """One decoded event as a ``(start_s, end_s, payload)`` triple."""
+
+    start_s: float
+    end_s: float
+    payload: str
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewCapture:
+    """A fixture-side capture for one dataset binding (issue #449 slice 2).
+
+    FIXTURE-SIDE INPUT ONLY: a capture never rides the served wire document.
+    The wire schema's ``plot_views`` stays declared-structure-only (deferral
+    D7); ``PreviewScenario.to_document`` deliberately omits this member. The
+    composition path composes it into the package's ``LanesDeclaration``.
+    """
+
+    binding_id: str
+    samples: int
+    lanes: tuple[CaptureLane, ...]
+    sample_rate_hz: float | None = None
+    trigger_s: float | None = None
+    cursors: tuple[CaptureCursor, ...] = ()
+    decoder_events: tuple[CaptureDecoderEvent, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class PreviewScenario:
     id: str
     title: str
@@ -68,8 +113,11 @@ class PreviewScenario:
     expected_severity: Severity
     request_outcomes: tuple[SimulatedReceipt, ...]
     baseline: bool
+    captures: tuple[PreviewCapture, ...] = ()
 
     def to_document(self) -> dict[str, Any]:
+        # Captures are fixture-side input, never a wire surface (D7): the
+        # served document intentionally omits them below.
         return {
             "id": self.id,
             "title": self.title,

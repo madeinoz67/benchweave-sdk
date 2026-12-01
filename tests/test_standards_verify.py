@@ -156,7 +156,8 @@ def test_train_sync_family_is_a_pure_addition() -> None:
     plugin-ui family CONSUMES its predecessor row (0.3.1 leaves the lock;
     its digest-frozen bytes stay in the gateway corpus — the lock carries
     the served set, not the corpus archive). The six untouched actives
-    stay active+stable; sixteen retained rows survive. The #450 train
+    stay active+stable; the retained rows grow one per multi-serving train.
+    The #450 train
     added interface 0.1.1 as a second ACTIVE interface row (multi-serving
     beside 0.1.0) — 17 -> 18; #525's OTDP train adds the otdp 0.2.4 row
     beside the retained 0.2.3 — 18 -> 19; the composed-action-class train
@@ -166,18 +167,21 @@ def test_train_sync_family_is_a_pure_addition() -> None:
     row beside the retained 0.5.0 — 21 -> 22; the #646 train added the
     classref 0.7.0 row beside the retained 0.6.0 — 22 -> 23; this train
     (#395) adds the interface 0.1.2 row beside the retained 0.1.1 —
-    23 -> 24, and interface 0.1.1 moves from active to retained."""
+    23 -> 24, and interface 0.1.1 moves from active to retained; the #449
+    preview-captures train adds the plugin-ui-preview 0.2.1 row beside the
+    retained 0.2.0 — 24 -> 25, and preview 0.2.0 moves from active to
+    retained."""
     lock = _train_lock()
     standards = lock.get("standards")
     assert isinstance(standards, list)
-    assert len(standards) == 24, f"expected 24 rows, found {len(standards)}"
+    assert len(standards) == 25, f"expected 25 rows, found {len(standards)}"
     prior_actives = {
         "otdp": "0.2.4",
         "registry": "0.1.3",
         "execution": "0.2.0",
         "interface": "0.1.2",
         "plugin-ui": "0.4.0",
-        "plugin-ui-preview": "0.2.0",
+        "plugin-ui-preview": "0.2.1",
     }
     for identifier, version in prior_actives.items():
         row = _train_row(lock, identifier, version)
@@ -222,6 +226,15 @@ def test_train_sync_family_is_a_pure_addition() -> None:
     assert interface_prior_prior.get("active") is False, (
         "interface 0.1.1 kept its active marker beside 0.1.2"
     )
+    # The #449 preview-captures train's flip: plugin-ui-preview 0.2.0 goes
+    # retained beside 0.2.1 (one ACTIVE row per id; the prior version's bytes
+    # stay carried under the multi-serving window).
+    preview_prior = _train_row(lock, "plugin-ui-preview", "0.2.0")
+    assert preview_prior is not None, "plugin-ui-preview 0.2.0 dropped from the lock"
+    assert preview_prior.get("active") is False, (
+        "plugin-ui-preview 0.2.0 kept its active marker beside 0.2.1"
+    )
+    assert preview_prior.get("status") == "retained"
     assert interface_prior_prior.get("status") == "retained"
     consumed = _train_row(lock, "plugin-ui", "0.3.1")
     assert consumed is None, (
@@ -230,8 +243,8 @@ def test_train_sync_family_is_a_pure_addition() -> None:
         "the digest-frozen bytes, not this lock)"
     )
     retained = [row for row in standards if row.get("active") is False]
-    assert len(retained) == 17, (
-        f"expected 17 retained rows (the post-train posture), found {len(retained)}"
+    assert len(retained) == 18, (
+        f"expected 18 retained rows (the post-train posture), found {len(retained)}"
     )
 
 

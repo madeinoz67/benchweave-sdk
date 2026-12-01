@@ -36,19 +36,20 @@ import math
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from benchweave_ui_html.decimate import LaneState
 from benchweave_ui_html.lanes import (
     Cursor,
+    DecoderEvent,
     LanesDeclaration,
     LaneSpec,
     compose_lanes,
 )
 from benchweave_ui_html.plot import ChannelHint, TraceSpec, compose_plot
 
-from benchweave_sdk.preview_models import PlotView
+from benchweave_sdk.preview_models import PlotView, PreviewCapture
 
 #: Per-parameter sample cap — a presentation bound (the ring is host state
 #: for the live page, not a capture store; retained observations belong to
@@ -65,6 +66,14 @@ class NonPositiveSampleRate(ValueError):
 class CaptureInvariantRefused(ValueError):
     """The declaration breaches a windower invariant (fold F8: a states-
     length unequal to ``acquired`` would silently re-grid the draw)."""
+
+
+class PreviewCaptureShapeRefused(ValueError):
+    """A fixture capture does not match the view it binds (issue #449 slice
+    2): a declared channel lane with no captured states, a bus-group member
+    with no channel source, or decoder events under an ambiguous decoder-lane
+    count. Refused loudly — an omitted member never becomes a captured-empty
+    lane."""
 
 #: The decimation column budget: the host decimates to a bounded column
 #: count before the payload leaves the server (#310's ruling — host-side
@@ -176,18 +185,24 @@ class PlotRender:
     json: str
 
 
-def compose_page_plot(view: PlotView, ring: ObservationRing) -> PlotRender:
+def compose_page_plot(
+    view: PlotView,
+    ring: ObservationRing,
+    capture: PreviewCapture | None = None,
+) -> PlotRender:
     """Compose one ``PlotView`` into the rendered figure and its payload.
 
     The figure is the package's own ``render_plot(compose_plot(...))``
     output; the payload is the decimated columns per channel, keyed to the
     figure's wrapper. Digital lanes delegate to the package's lanes module
-    (no payload: the figure is semantic HTML, no canvas to hydrate).
+    (no payload: the figure is semantic HTML, no canvas to hydrate), fed by
+    the fixture capture for the view's binding when one exists (issue #449
+    slice 2; a dataset binding with no capture keeps declared structure).
     """
     from benchweave_ui_html.partials import render_plot
 
     if view.kind == "digital_lanes":
-        return PlotRender(html=plot_lanes_html(view), json="")
+        return PlotRender(html=plot_lanes_html(view, capture), json="")
     hints = {
         channel.variable_id: ChannelHint(
             color_role=channel.color_role,
@@ -254,22 +269,59 @@ def compose_page_plot(view: PlotView, ring: ObservationRing) -> PlotRender:
     return PlotRender(html=html, json=json.dumps(payload))
 
 
-def build_lanes_declaration(view: PlotView) -> LanesDeclaration:
-    """The projected view → the package's declaration (issue #449 slice 1).
+def _lane_states(states: str) -> tuple[LaneState, ...]:
+    """One capture state string over the ``LaneState`` alphabet (the 0.2.1
+    schema already refused any other character) in the composer's tuple form."""
+    return tuple(cast(LaneState, character) for character in states)
 
-    Lane specs in declared order: channel lanes from ``view.channels`` —
-    an explicit ``visible: false`` channel hint hides its lane (the
-    package renders ``data-hidden``; an omitted hint is not a hide
-    request) — group lanes from ``view.lane_groups`` (members and radix),
-    decoder lanes from ``view.decoder_lanes`` (first declared source
-    channel). Preview acquires no capture data, so the declaration is
-    declaration-only: ``acquired=0``, no states, no events. The lane
-    index is the declared position (the package's lane identity — never
-    renumbered).
+
+def _capture_channel_states(
+    capture: PreviewCapture,
+) -> dict[str, tuple[LaneState, ...]]:
+    return {lane.channel: _lane_states(lane.states) for lane in capture.lanes}
+
+
+def build_lanes_declaration(
+    view: PlotView, capture: PreviewCapture | None = None
+) -> LanesDeclaration:
+    """The projected view -> the package's declaration (issue #449 slices 1-2).
+
+    Lane specs in declared order: channel lanes from ``view.channels`` — an
+    explicit ``visible: false`` channel hint hides its lane (the package
+    renders ``data-hidden``; an omitted hint is not a hide request) — group
+    lanes from ``view.lane_groups`` (members and radix), decoder lanes from
+    ``view.decoder_lanes`` (first declared source channel).
+
+    Without a capture the declaration is declaration-only (``acquired=0``, no
+    states, no events): a dataset binding with no capture block keeps
+    rendering declared structure. With a capture (issue #449 slice 2) the
+    binding's channel states, sample count, optional rate, trigger, cursors
+    and decoder events ride the declaration. Every declared channel lane must
+    have its captured states — an omitted member never becomes a captured-
+    empty lane. The lane index is the declared position (the package's lane
+    identity — never renumbered).
     """
+    channel_states = _capture_channel_states(capture) if capture is not None else {}
+    decoder_lanes = view.decoder_lanes
+    if capture is not None and capture.decoder_events and len(decoder_lanes) != 1:
+        raise PreviewCaptureShapeRefused(
+            f"preview_capture_decoder_ambiguous: {capture.binding_id}: "
+            f"{len(decoder_lanes)} decoder lanes for "
+            f"{len(capture.decoder_events)} decoder events (decoder events "
+            "attach to exactly one decoder lane)"
+        )
     lanes: list[LaneSpec] = []
     index = 0
     for channel in view.channels:
+        if capture is not None:
+            states = channel_states.get(channel.variable_id)
+            if states is None:
+                raise PreviewCaptureShapeRefused(
+                    f"preview_capture_lane_missing: {capture.binding_id}: "
+                    f"channel {channel.variable_id}"
+                )
+        else:
+            states = ()
         # The hint's visibility rides the spec (fold F1): an explicit
         # ``visible: false`` hides the lane — the package renders
         # ``data-hidden`` plus its hidden marker — and an OMITTED hint is
@@ -279,6 +331,7 @@ def build_lanes_declaration(view: PlotView) -> LanesDeclaration:
                 index=index,
                 kind="channel",
                 label=channel.label,
+                states=states,
                 hidden=channel.visible is False,
             )
         )
@@ -296,55 +349,101 @@ def build_lanes_declaration(view: PlotView) -> LanesDeclaration:
             )
         )
         index += 1
-    for decoder in view.decoder_lanes:
+    for decoder in decoder_lanes:
+        events = (
+            tuple(
+                DecoderEvent(event.start_s, event.end_s, event.payload)
+                for event in capture.decoder_events
+            )
+            if capture is not None
+            else ()
+        )
         lanes.append(
             LaneSpec(
                 index=index,
                 kind="decoder",
                 label=str(decoder.get("label") or decoder["id"]),
                 source_channel=str(decoder["source_channel_ids"][0]),
+                events=events,
             )
         )
         index += 1
-    return LanesDeclaration(
-        title=view.title,
-        description=(
+    if capture is not None:
+        description = (
+            f"{view.title}: preview capture from fixture {capture.binding_id}."
+        )
+        acquired = capture.samples
+        rate = capture.sample_rate_hz
+        trigger = capture.trigger_s
+        cursors = tuple(
+            Cursor(cursor.position_s, cursor.label) for cursor in capture.cursors
+        )
+    else:
+        description = (
             f"{view.title}: the declared capture structure; "
             "no capture data is acquired in preview."
-        ),
+        )
+        acquired = 0
+        rate = None
+        trigger = None
+        cursors = ()
+    return LanesDeclaration(
+        title=view.title,
+        description=description,
         lanes=tuple(lanes),
-        acquired=0,
+        acquired=acquired,
         columns=PLOT_COLUMNS,
         axis_label=view.x.label,
         axis_unit="s",
+        sample_rate_hz=rate,
+        trigger_s=trigger,
+        cursors=cursors,
     )
 
 
-def lanes_source(view: PlotView) -> tuple[LanesDeclaration, dict[str, tuple[LaneState, ...]]]:
-    """The page's lanes capture source (issue #449 slice 3's seam).
+def lanes_source(
+    view: PlotView, capture: PreviewCapture | None = None
+) -> tuple[LanesDeclaration, dict[str, tuple[LaneState, ...]]]:
+    """The page's lanes capture source (issue #449 slice 3's seam, fed by
+    slice 2's fixture captures).
 
     Returns the composer's two inputs — the declaration and the bus-group
-    member states. Preview acquires no capture data yet (that is slice 2's
-    fixtures train), so the production body is the declaration-only
-    projection with EMPTY member sequences. Both the page render and the
-    viewport partial consume whatever this returns: slice 2 replaces this
-    BODY, not the seam.
+    member states. Without a capture the declaration is declaration-only with
+    EMPTY member sequences: a dataset binding with no capture block keeps
+    rendering declared structure. With a capture the channel states drive
+    both the channel lanes and the bus cells: a bus-group member is sourced
+    from the capture channel of the same id, so an omitted member refuses
+    loudly rather than rendering an empty bus.
 
     The bus-cell walk needs every declared member present in
     ``member_states`` (the package raises on a missing member even when the
-    sequence is empty), so each member binds an EMPTY sequence: no samples,
-    no cells — the package's empty path.
+    sequence is empty), so without a capture each member binds an EMPTY
+    sequence: no samples, no cells — the package's empty path.
     """
-    declaration = build_lanes_declaration(view)
-    member_states: dict[str, tuple[LaneState, ...]] = {
-        str(member): ()
-        for group in view.lane_groups
-        for member in group["member_ids"]
-    }
+    declaration = build_lanes_declaration(view, capture)
+    if capture is None:
+        member_states: dict[str, tuple[LaneState, ...]] = {
+            str(member): ()
+            for group in view.lane_groups
+            for member in group["member_ids"]
+        }
+        return declaration, member_states
+    channel_states = _capture_channel_states(capture)
+    member_states = {}
+    for group in view.lane_groups:
+        for member in group["member_ids"]:
+            key = str(member)
+            states = channel_states.get(key)
+            if states is None:
+                raise PreviewCaptureShapeRefused(
+                    f"preview_capture_member_missing: {capture.binding_id}: "
+                    f"member {key}"
+                )
+            member_states[key] = states
     return declaration, member_states
 
 
-def plot_lanes_html(view: PlotView) -> str:
+def plot_lanes_html(view: PlotView, capture: PreviewCapture | None = None) -> str:
     """The package's lanes figure for one declared digital-lanes view.
 
     Composition runs through :func:`benchweave_ui_html.lanes.compose_lanes`
@@ -353,7 +452,7 @@ def plot_lanes_html(view: PlotView) -> str:
     """
     from benchweave_ui_html.partials import render_lanes
 
-    declaration, member_states = lanes_source(view)
+    declaration, member_states = lanes_source(view, capture)
     return render_lanes(compose_lanes(declaration, member_states))
 
 
