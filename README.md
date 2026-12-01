@@ -29,6 +29,8 @@ To do development work on the SDK itself, clone the repository. Then run `uv syn
 
 An installed SDK can check its vendored standards offline with `benchweave-sdk sync-standards --check`. An import of a standards bundle rewrites the source tree, so it needs a repository checkout.
 
+Development work on this tree uses Codanna, a local symbol graph. The `codanna` CLI reads the index in its current directory (about 21,000 symbols across 266 files; a full build takes 24 s), and the main checkout serves the `mcp__codanna__*` MCP tools. `CLAUDE.md` carries the workflow.
+
 ## Five steps
 
 > [!CAUTION]
