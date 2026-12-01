@@ -60,5 +60,5 @@ The plugin SDK guide covers this in section "3. Run the checks", section
 "Transport providers (custom transports)".
 
 ---
-Maintained by benchweave-sdk 0.25.1; `benchweave-sdk upgrade`
+Maintained by benchweave-sdk 0.25.2; `benchweave-sdk upgrade`
 refreshes this skill.
