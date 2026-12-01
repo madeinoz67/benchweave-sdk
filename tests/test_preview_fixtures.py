@@ -530,14 +530,35 @@ def test_dataset_target_no_longer_kills_the_preview() -> None:
     assert [view.kind for view in model.plot_views] == ["waveform"]
 
 
-def test_author_fixture_referencing_dataset_binding_still_refuses(tmp_path: Path) -> None:
-    """Metric E(iii): the snapshot data model cannot express dataset bindings."""
+def test_author_fixture_referencing_dataset_binding_is_admitted(tmp_path: Path) -> None:
+    """Issue #449 slice 2 (ADR 0449): a dataset binding is ADMITTED in an
+    author fixture, with no scalar observation and no capture block. The
+    former ``preview_unsupported_shape`` refusal for dataset targets is
+    superseded: a dataset binding with no capture keeps rendering declared
+    structure (the omission is not a refusal)."""
     fixture = author_fixture()
     fixture["contract_version"] = ACTIVE_PREVIEW
     fixture["bindings"] = [dict(fixture["bindings"][0], id="waveform")]  # type: ignore[index]
     (tmp_path / "high-load.json").write_text(json.dumps(fixture), encoding="utf-8")
+    scenarios = fixtures.load_author_fixtures(
+        tmp_path, {"targets": [waveform_target(["signal"])]}
+    )
+    assert scenarios[0].observations == ()
+    assert scenarios[0].captures == ()
+
+
+def test_author_fixture_referencing_procedure_binding_still_refuses(
+    tmp_path: Path,
+) -> None:
+    """The dataset admission is narrow: configuration and procedure targets
+    stay unrepresentable in author fixtures."""
+    fixture = author_fixture()
+    fixture["contract_version"] = ACTIVE_PREVIEW
+    fixture["bindings"] = [dict(fixture["bindings"][0], id="procedure")]  # type: ignore[index]
+    (tmp_path / "high-load.json").write_text(json.dumps(fixture), encoding="utf-8")
+    catalogue = {"targets": [{"id": "procedure", "kind": "procedure"}]}
     with pytest.raises(ValueError, match="preview_unsupported_shape"):
-        fixtures.load_author_fixtures(tmp_path, {"targets": [waveform_target(["signal"])]})
+        fixtures.load_author_fixtures(tmp_path, catalogue)
 
 
 # --- digital_lanes capture views (issue #244 S2) --------------------------------

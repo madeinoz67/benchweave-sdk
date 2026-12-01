@@ -33,9 +33,13 @@ from jsonschema import Draft202012Validator
 
 from .presentation import ValidatedPreviewInputs, read_file
 from .preview_models import (
+    CaptureCursor,
+    CaptureDecoderEvent,
+    CaptureLane,
     PlotAxis,
     PlotChannel,
     PlotView,
+    PreviewCapture,
     PreviewModel,
     PreviewObservation,
     PreviewScenario,
@@ -141,6 +145,65 @@ def _check_value(path: Path, binding_id: str, value: object, expected: object) -
         raise ValueError(f"preview_type_mismatch: {path}: {binding_id}: expected {expected}")
 
 
+def _capture_from_document(
+    raw: Mapping[str, Any], path: Path, binding_id: str
+) -> PreviewCapture:
+    """One structurally-valid capture block (the 0.2.1 schema admitted it)
+    into the immutable model, enforcing the cross-checks the schema cannot
+    express (issue #449 slice 2).
+
+    An omitted member never becomes a captured-empty lane: the schema already
+    refuses a missing ``samples``/``lanes``/``states``; here a per-channel
+    ``states`` length that disagrees with ``samples`` is refused loudly rather
+    than silently re-gridded, and a trigger or cursors without a sample rate
+    is refused rather than stacked at sample 0.
+    """
+    samples = int(raw["samples"])
+    lanes: list[CaptureLane] = []
+    seen_channels: set[str] = set()
+    for row in raw["lanes"]:
+        channel = str(row["channel"])
+        states = str(row["states"])
+        if channel in seen_channels:
+            raise ValueError(
+                f"preview_capture_lane_duplicate: {path}: {binding_id}: {channel}"
+            )
+        seen_channels.add(channel)
+        if len(states) != samples:
+            raise ValueError(
+                f"preview_capture_states_length: {path}: {binding_id}: "
+                f"{channel}: {len(states)} states for {samples} samples"
+            )
+        lanes.append(CaptureLane(channel=channel, states=states))
+    rate = raw.get("sample_rate_hz")
+    trigger = raw.get("trigger_s")
+    cursors = tuple(
+        CaptureCursor(float(row["position_s"]), str(row.get("label", "")))
+        for row in raw.get("cursors", ())
+    )
+    if (trigger is not None or cursors) and rate is None:
+        raise ValueError(
+            f"preview_capture_rate_required: {path}: {binding_id} "
+            "(a trigger or cursors need sample_rate_hz; without it every "
+            "seconds position stacks at sample 0)"
+        )
+    decoder_events = tuple(
+        CaptureDecoderEvent(
+            float(row["start_s"]), float(row["end_s"]), str(row["payload"])
+        )
+        for row in raw.get("decoder_events", ())
+    )
+    return PreviewCapture(
+        binding_id=binding_id,
+        samples=samples,
+        lanes=tuple(lanes),
+        sample_rate_hz=float(rate) if rate is not None else None,
+        trigger_s=float(trigger) if trigger is not None else None,
+        cursors=cursors,
+        decoder_events=decoder_events,
+    )
+
+
 def _scenario(
     document: Mapping[str, Any],
     path: Path,
@@ -149,16 +212,42 @@ def _scenario(
     scenario_id = str(document["id"])
     if scenario_id in BASELINE_IDS:
         raise ValueError(f"preview_reserved_scenario: {path}: {scenario_id}")
+    declared = {str(binding["id"]) for binding in document["bindings"]}
+    captures: list[PreviewCapture] = []
+    captured_bindings: set[str] = set()
+    for raw in document.get("captures", ()):
+        binding_id = str(raw["binding_id"])
+        if binding_id not in declared:
+            raise ValueError(
+                f"preview_capture_unknown_binding: {path}: {binding_id}"
+            )
+        target = targets.get(binding_id)
+        if target is None:
+            raise ValueError(f"preview_unknown_binding: {path}: {binding_id}")
+        if target.get("kind") != "dataset":
+            raise ValueError(
+                f"preview_capture_not_dataset: {path}: {binding_id}"
+            )
+        if binding_id in captured_bindings:
+            raise ValueError(f"preview_capture_duplicate: {path}: {binding_id}")
+        captured_bindings.add(binding_id)
+        captures.append(_capture_from_document(raw, path, binding_id))
     observations = []
     for binding in document["bindings"]:
         binding_id = binding["id"]
         target = targets.get(binding_id)
         if target is None:
             raise ValueError(f"preview_unknown_binding: {path}: {binding_id}")
+        if target.get("kind") == "dataset":
+            # A dataset binding is admitted (issue #449 slice 2): it carries
+            # no scalar observation, and it MAY carry a capture. A dataset
+            # binding with no capture keeps rendering declared structure —
+            # the omission is not a refusal.
+            continue
         if target.get("kind") != "observation":
-            # The snapshot data model is one simulated scalar per observation
-            # target; dataset/configuration/procedure bindings stay
-            # unrepresentable in author fixtures.
+            # configuration/procedure bindings stay unrepresentable in
+            # author fixtures (the snapshot data model is one simulated
+            # scalar per observation target).
             raise ValueError(f"preview_unsupported_shape: {path}: {binding_id}")
         variable = _observation_value_variable(target)
         if binding["unit"] != variable.get("unit"):
@@ -193,6 +282,7 @@ def _scenario(
         expected_severity=document["expected_severity"],
         request_outcomes=receipts,
         baseline=False,
+        captures=tuple(captures),
     )
 
 
