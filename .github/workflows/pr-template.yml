@@ -1,0 +1,29 @@
+name: pr-template
+
+# BP-0153 rule 8: the pull request template is enforced, not trusted.
+# The checker reads the sections the AUTHOR owns; the reviewer check stays the
+# reviewer's. Dependabot bodies are generated, not written by an author, so
+# that lane is exempt rather than quietly failing.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  template:
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the pull request body against the template
+        # The body is untrusted input: it reaches the script through a file,
+        # never interpolated into a shell command. stdlib only — no sync.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          python3 scripts/check_pr_template.py --body-file "$RUNNER_TEMP/pr-body.md"
