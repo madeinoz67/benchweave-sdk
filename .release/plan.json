@@ -1,6 +1,6 @@
 {
-  "base_sha": "affa3ed830461c454130d2a85584a492c812aca5",
-  "prev_tag": "v0.23.0",
+  "base_sha": "5468589002c18e619f70200b4bd5616d9bb8c043",
+  "prev_tag": "v0.24.0",
   "surfaces": [
     {
       "kind": "substitution",
@@ -43,5 +43,5 @@
       "path": "tests/test_zero_literal_gate.py"
     }
   ],
-  "version": "0.24.0"
+  "version": "0.26.0"
 }
