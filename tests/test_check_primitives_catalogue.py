@@ -15,6 +15,8 @@ Arms:
 * the shipped catalogue passes the check (AC-1);
 * a renamed or deleted listed path is reported BY NAME and the run exits 1
   (AC-2);
+* the pull request template and both agent instruction files link the catalogue
+  (AC-4, BP-0152 rule 5);
 * the catalogue states its owner and review interval (AC-5).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
@@ -142,3 +144,14 @@ def test_the_catalogue_states_its_owner_and_review_interval() -> None:
     assert "Owner: Stephen" in text
     assert "every six months" in text
     assert "2027-06-04" in text
+
+
+def test_the_pull_request_template_links_the_catalogue() -> None:
+    text = (REPO / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+    assert "docs/internal/primitives-catalogue.md" in text
+
+
+def test_the_agent_instruction_files_link_the_catalogue() -> None:
+    for name in ("CLAUDE.md", "AGENTS.md"):
+        text = (REPO / name).read_text(encoding="utf-8")
+        assert "docs/internal/primitives-catalogue.md" in text, name

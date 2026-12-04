@@ -30,8 +30,9 @@ Fill every section. An empty required section means the change is not ready for 
 ## System recap
 
 <!-- Required. Name each building block this change touches and grade it as
-     composes, extends or adds. The blocks are listed in CLAUDE.md § Architecture map;
-     the rules they answer to are in docs/internal/invariants.md. -->
+     composes, extends or adds. The blocks are listed in the primitives catalogue
+     (docs/internal/primitives-catalogue.md), with the rules they answer to in
+     docs/internal/invariants.md. -->
 
 | Building block | Grade (composes / extends / adds) | Why |
 |---|---|---|

@@ -45,6 +45,10 @@ Before finishing an arc: both repositories' gates green, SDK pushed, pointer com
 
 ## How we work
 
+Read `docs/internal/primitives-catalogue.md` before you add or change a building block:
+reuse an existing primitive rather than adding a second one that does the same job, and
+grade the change as composes, extends or adds against the entry it touches (BP-0152).
+
 The working disciplines from the 2026-09-24 period retro (gateway issue #181 —
 the single issue stream carries this repo's rows too):
 
