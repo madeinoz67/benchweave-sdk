@@ -184,13 +184,15 @@ rubric's G5 gate is the obligation; this file is the detail behind it.
    template, `REQUIRED_SECTIONS`, and a rule arm in the test.
 
 16. **A change that adds, removes or reshapes a primitive** (BP-0152 rule 7) →
-   `docs/internal/primitives-catalogue.md` moves in the same PR: the entry's
-   identifier, summary, code roots and decision records follow the primitive,
-   and `scripts/check_primitives_catalogue.py` (the `primitives-catalogue` job)
-   reddens when a listed path moves without the entry moving with it. The entry
-   shape is pinned by `tests/test_check_primitives_catalogue.py` (six blocks,
-   four fields each). The obligation is NOT for ordinary feature work: a change
-   that merely composes an existing primitive leaves the catalogue alone.
+   `docs/internal/primitives-catalogue/` moves in the same PR: the entry's
+   identifier, group, name, summary, code roots, docs and decision records
+   follow the primitive, and `scripts/check_primitives_catalogue.py` (the
+   `primitives-catalogue` job) reddens when a listed path moves without the
+   entry moving with it. The entry shape is pinned by
+   `tests/test_check_primitives_catalogue.py` (six entries, eight fields each),
+   and the entry set is held to CLAUDE.md's Architecture map (BP-0152 rule 8).
+   The obligation is NOT for ordinary feature work: a change that merely
+   composes an existing primitive leaves the catalogue alone.
 
 ## CI map
 
@@ -200,7 +202,7 @@ rubric's G5 gate is the obligation; this file is the detail behind it.
 | `docs` | this repository's `docs.yml`: the docs site builds from this repository's content |
 | `publish` | release integrity — tag, wheel, stamp verification. Since #596 it carries NO generated-tests smoke: that arm moved to `ci.yml`'s generated-workflow step at PR time (maintainer correction, 2026-11-07 — no release is scheduled, and a proof parked at a release gate is parked indefinitely) |
 | `pr-template` | BP-0153 rule 8: `scripts/check_pr_template.py` reads the pull-request body and reds when a required section is missing, empty, or not filled in the template's shape (door choice, cleanup declaration, graded system recap, command + result, issue link, deferrals). `edited` is a trigger, so fixing the body re-runs the lane. Dependabot PRs are exempt — their bodies are generated, not authored |
-| `primitives-catalogue` | BP-0152 rule 6: `scripts/check_primitives_catalogue.py` reads the primitives catalogue and reds when a path listed in an entry's code roots or decision records is missing from the tree, naming the missing path. What it does not catch: the entry shape (six blocks, four fields each — pinned by `tests/test_check_primitives_catalogue.py`), whether an entry still describes the code it points at, and whether a listed decision record is still current — `.claude/deep-review/` carries no supersession marker, so only the record's PATH is proved |
+| `primitives-catalogue` | BP-0152 rule 6: `scripts/check_primitives_catalogue.py` reads the YAML catalogue and reds when `catalogue.yaml` lacks its owner or review, an entry is missing a field, two entries share an id, a `roots` entry is not a directory, the entry set disagrees with CLAUDE.md's Architecture map (either direction), or a path listed under `roots`, `code`, `docs` or `adrs` is missing from the tree — naming the path. What it does not catch: the entry shape (six entries, eight fields each — pinned by `tests/test_check_primitives_catalogue.py`), whether an entry still describes the code it points at, and whether a listed decision record is still current — `.claude/deep-review/` carries no supersession marker, so only the record's PATH is proved |
 
 What CI does **not** catch: every numbered obligation above that names a doc, the user
 guide, the README, or a main-side suite run — those are the reviewer's, which is why G5
