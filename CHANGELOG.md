@@ -2,6 +2,213 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.26.0] - 2026-12-04
+
+### Bug Fixes
+
+- None-safe scan sort inside the guarded block (#589 PR-1, fold B)
+- The URL arm's FtdiError is resolution-class (#589 PR-1, fold C)
+- URL-form serials verified, index spellings refused, canonical attempt URL (#589 PR-1, folds A+D)
+- Same-serial twins get advice that can actually pick one (#589 PR-1, fold K-2)
+- One forward-slash rel site — PR #238's Windows red (#589 PR-1)
+- The quiet-receive wedge, and truncation attributed to both mechanisms
+- Dataset admission fold — prefixed non-finite refusals, mint-collision safety (#589 PR-3)
+- Gate-clean imports and marker-grid typing (#589 PR-4)
+- Fold wave on #589 PR-4 — series refusal joins the format prefix, A7 dataset half armed, ceiling text names labels
+- The reload swap window cannot refuse; preset_put serializes (#589 PR-6 fold)
+- Apply the four unapplied corrections from the maintainer rulings
+- Assert the [server] arms resolve the wheel under test, not PyPI
+- Isolate per-parameter refusals on the readings page
+- Collapse add/add conflict blocks whose sides are identical
+- Mode-scoped serial receive bound
+- Node-equivalent port identity at both byte-compare sites
+- Prefix the section 8.1 field-set refusals
+- The scaffolded skill stops claiming new --with-ui derives the set
+- Drop the untracked standalone/ wrapper from indexed_paths
+- Bind the dataset publisher to the active host invoke (#606) (#279)
+- #664 review fold and a marketplace pinned to one commit (#283)
+- Give six agent definitions an explicit tool boundary (#285)
+- Gate Codanna MCP on the worktree index
+- Run the worktree's Codanna setup and gate on checkout type
+- Scripted ftdi connections need no pyftdi, and the provider arm pins the plain SDK (#597) (#289)
+- Seed the Codanna index in Orca worktree setup
+- Restore the rehearsal marker on every FTDI CLI serve (#678) (#294)
+- Sweep orphaned Codanna servers and harden archive
+
+### Documentation
+
+- Record the #589 live-bringup design (rev 7, frozen)
+- Selector grammar on every surface; STD-4's type pins
+- Retire the B6 arm's 'no scan' wording (#589 PR-1)
+- Ledger D10 and D11 (#589 PR-1)
+- The _READ_CHUNK review D3's LOW row asked for (#589 PR-1, fold K-1)
+- Obligation 11 says what the pins do; the data-file residual is named
+- The resync obligation reaches plugin authors, and the trigger is named
+- One purge paragraph in the guide, merged
+- The register pass paragraph, with the in-flight trigger
+- State the frame-truncation hazard once
+- Append the §3.1 census correction (#589 PR-2)
+- The D12-D18 ledger addendum (#589)
+- 11 before 12 — the list is an index (#589)
+- Append the 80-vs-79 reconciliation — the map was wrong twice (#589 PR-2)
+- Continuation 2 — CB is 23 and meridian:member-declaration is real (#589 PR-2)
+- PR-3, PR-4 and PR-6 records, committed before their builds (#589)
+- #589 PR-4 fold append — prefix adjudication, A7 dataset half, measured M-R5 sets
+- Name the shadowing shapes exactly; record the repro comparison (#589 PR-6 fold addendum)
+- Correct the W7 record — the envelope pin refuses the tamper at construction (#589 PR-6 fold)
+- Design record for the scaffold CI workflow
+- The generated workflow in the interface, the guide and the record
+- Correct the ordering law the record states, and withdraw a control that reddens correct work
+- The build note's "§2.1 left as written" is no longer true
+- Design record for readings-page per-parameter isolation
+- State the host's per-parameter refusal behaviour in the guide
+- Fold both refute lanes — six claim-precision amendments, no mechanism change
+- Record the Windows spurious add/add conflict and its fix
+- Design record — both named defects already closed, one guard proposed
+- Record corrections and the guide's ceiling comment
+- #573 design record — don't-build the short-write corpus arm
+- Record why the residual seam arm is not reachable
+- State the worktree venv resync remedy for #574
+- Disclose the pre-fix minted-session transition risk
+- Record the two refute corrections — alias mutation, D4's identity swap
+- Ground the stem pairing in pyserial's code; clear the stale CLI comment
+- Name the refusal code in the guide, and fix the example that taught the bare form
+- Name the upgrade checkpoint in the guide
+- The sentence that described the notice no longer describes it
+- The sdk job's timeout ceiling — measured, ruled, alternatives (#637)
+- Document the standards gap batch path (#643)
+- Drop stamped versions from the batch-path section (#643)
+- Accept SDK dataset identity binding ADR (#277)
+- Record scripted FTDI scaffold dependency decision (#280)
+- Append ADR 0606 inline binding erratum (#284)
+- Amend FTDI rehearsal marker contract (#678) (#292)
+- Record accepted Tier-3 suite-cost design (#296)
+- Correct Tier 3 Windows baseline evidence (#299)
+- Promotion close-out for the indexing switch (#664) (#304)
+- Make the pull request template the review rubric (#715)
+- Correct the SDK version prose to the machine source (0.25.2)
+- The v0.26.0 walk records its exact suite counts [skip ci]
+
+### Features
+
+- The device-generic selector ladder and family scan (#589 PR-1)
+- The invoke operation under the pinned profile contract (#589 PR-2, D2+D8+D9)
+- The dataset admission path — host-admits-on-invoke-result (#589 PR-3)
+- The format path serves what the schema admits (#589 PR-4)
+- The preset homes and the declared apply lane (#589 PR-6)
+- The scaffold ships a lint and tests CI workflow
+- The A0 headline arm and the A7 earned-[server] control, standing
+- The upgrade notice prints the whole re-entry checkpoint
+- Sync plugin-ui-class-reference 0.7.0 (the four class references) (#301)
+- Sync interface 0.1.2 (the governed reconciliation corpus) (#302)
+- Carry lane captures in preview fixtures (#305)
+- Move the primitives catalogue to YAML entries
+
+### Miscellaneous
+
+- Bump mypy from 2.4.0 to 2.4.1
+- Bump fastmcp from 4.1.4 to 4.1.6
+- Bump astral-sh/setup-uv from 10.3.2 to 10.3.3
+- Bump the codeql-action group with 2 updates
+- Bump pytest from 9.1.1 to 9.2.0
+- Drop gortex tool references
+- Add Codanna code indexing, retire gortex
+- Add verify-benchweave-sdk, a scripted CLI drive for proof (#671)
+- Cut v0.26.0 — release surfaces and the phase-2 patch
+- Apply the v0.26.0 phase-2 patch at the tag commit [skip ci]
+
+### Refactoring
+
+- Factor the lock-free _invoke_core (#589 PR-2, PR-6 constraint)
+
+### Testing
+
+- The device/action generality gate, rev 7 rules (#589 PR-1)
+- Spelling-agnostic hex detection, floor denominators, string-form identities, blind spots (#589 PR-1, folds E/F/I/J)
+- Fold A priority corrected — parse refusal is primary; the 007 probe case pinned (#589 PR-1)
+- The contract family's serve exit-2 arm (#589 PR-2)
+- Invert the #560 scale arms to the typed refusal (#589 PR-2)
+- Invert the cli roundtrip arm to the typed refusal (#589 PR-2)
+- Invert the member_channels composing arm (#589 PR-2)
+- Invert the join-ceiling gate half (#589 PR-2)
+- Invert the trio module's two staged-gate arms (#589 PR-2)
+- Invert the member_datasets staged-gate arms (#589 PR-2)
+- Invert the composed module's nine staged-gate arms (#589 PR-2)
+- Invert the member_ledger read-back arms (#589 PR-2)
+- Invert the gate module's eleven staged arms (#589 PR-2)
+- Invert the residual module's ten gate arms (#589 PR-2)
+- Invert the render_arms logic_analyser and m400 arms (#589 PR-2)
+- Invert the acceptance module's fourteen gate arms (#589 PR-2)
+- Invert the dev-loop's verify and serve steps (#589 PR-2)
+- Refute folds — pin the CLI exit code at 1, name the adapter arm's park (#589 PR-2)
+- Refute folds 3-4 — retire M5's false claim, name each park's property (#589 PR-2)
+- Bound the deadlock arm — a hang becomes a 5s red (#589)
+- Read the exported document as UTF-8 (#589 PR-4)
+- Pin the generated workflow, its lint set, and dot-dir wheel survival
+- Pre-committed acceptance arms for readings-page per-parameter isolation
+- Stage conflict entries as bytes, not text
+- Widen the suite write guard to the repository working tree
+- Exempt the interpreter environment from the widened guard
+- Name both guard exemptions in the probe docstring
+- Suite-cost tranche 1 — the three named clusters (#637) (#278)
+- Suite-cost tier 2 — serial-link dead loops and the leaked-reader reaper (#637) (#282)
+- Suite-cost tier 3 pilot — one shared scaffold stage for the render-arms family (#637) (#293)
+- Share the tier-3 scaffold stage across three server families (#637) (#298)
+- Reuse content-identical scaffold renders in seven families (#637) (#303)
+
+### Build
+
+- Bump the codeql-action group with 2 updates
+- Bump fastmcp from 4.1.6 to 4.1.7
+- Bump fastapi from 0.162.0 to 0.163.0
+- Bump playwright from 1.64.1 to 1.65.0
+- Bump click from 8.5.0 to 8.5.1
+- Bump ruff from 0.17.3 to 0.17.4
+- Bump fastmcp from 4.1.7 to 4.2.5
+- Bump fastapi from 0.163.0 to 0.165.0
+- Bump ruff from 0.17.4 to 0.17.6
+- Bump actions/create-github-app-token from 3.3.0 to 3.4.0
+- Bump astral-sh/setup-uv from 10.3.3 to 10.4.0
+- Bump the codeql-action group with 2 updates
+- Bump playwright from 1.65.0 to 1.65.2
+
+### Ci
+
+- The sdk job's hang-detector ceiling clears its own healthy maximum (#637)
+- Fail a pull request whose required sections are empty (#715)
+
+### Design
+
+- Mode-scoped serial receive bound — design record
+- Gateway #392 alias port spellings — node-equivalence predicate at the two byte-compare sites
+- #568/#570 provider kind — both delivered at origin/main; the one remaining slice is the typed-refusal prefix
+
+### Diag
+
+- Dump both sides of the Windows-only conflict, temporarily
+- Base64 both sides so the content diff is exact
+- Wrap the long line (ruff E501)
+
+### Fold
+
+- Refute findings — pairing guard, host ceilings, honest controls
+
+### Ftdi
+
+- An rx purge clears the SerialLink receive ring (#589)
+- Witness the double's rx-purge pipe clear and arm the truncated-frame disclosure (#589)
+
+### Serial
+
+- A purge epoch fences the reader's in-flight read (#589 fold)
+- Pin the purge fence's chosen contract — a straddled fresh reply is dropped (#589)
+- Name the truncated-frame case in purge_rx's caller contract (#589)
+
+
+### Contributors
+
+- Stephen Eaton (143 commits)
+- Dependabot[bot] (18 commits)
 ## [0.24.0] - 2026-11-06
 
 ### Bug Fixes
