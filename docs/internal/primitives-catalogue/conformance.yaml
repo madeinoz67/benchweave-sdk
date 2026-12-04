@@ -1,0 +1,17 @@
+id: conformance
+group: conformance
+name: Conformance
+summary: >-
+  The offline encoding of the gateway's load-time standards, compared against
+  the vendored text and never memory (SRF-3).
+roots:
+  - src/benchweave_sdk/
+code:
+  - src/benchweave_sdk/conformance.py
+  - src/benchweave_sdk/validation.py
+  - src/benchweave_sdk/fixtures.py
+  - src/benchweave_sdk/testing.py
+docs:
+  - docs/internal/invariants.md
+adrs:
+  - .claude/deep-review/2026-09-22-issue147-transport-provider-contracts.md

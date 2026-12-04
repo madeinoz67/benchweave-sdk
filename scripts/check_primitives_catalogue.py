@@ -1,30 +1,48 @@
 #!/usr/bin/env python3
-"""Fail when a path the primitives catalogue lists is missing from the tree.
+"""Fail when the primitives catalogue is stale or names a path that is gone.
 
-BP-0152 rule 6: the primitives catalogue is checked in CI. This script reads
-``docs/internal/primitives-catalogue.md`` and asserts that every path listed in
-an entry's code-roots and decision-records columns exists relative to the
-repository root. A listed path that is absolute or climbs out with ``..`` is
-refused, so the assertion stays relative to the root and never reaches the host
-filesystem. It is deliberately stdlib-only so the workflow runs it without
-a sync or an install.
+BP-0152 rule 6: the primitives catalogue is checked in CI. The catalogue is a
+directory of YAML files, ``docs/internal/primitives-catalogue/``: one entry per
+file, each in the shape BP-0152's example gives, plus ``catalogue.yaml`` for the
+owner, the review cadence, the cited practices and the known limitations.
 
-Refusals print one ``primitives_catalogue:`` line per problem, naming the
-missing path, and exit 1. A catalogue whose listed paths all exist prints one
-summary line and exits 0.
+This script asserts that:
+
+* ``catalogue.yaml`` exists and states an owner, a review cadence and a next
+  review date;
+* every entry has the eight fields (``id``, ``group``, ``name``, ``summary``,
+  ``roots``, ``code``, ``docs``, ``adrs``), all non-empty, and no two entries
+  share an id;
+* every ``roots`` path is an existing DIRECTORY, and every ``code``, ``docs``
+  or ``adrs`` path exists relative to the repository root. A listed path that is
+  absolute or climbs out with ``..`` is refused, so the assertion stays relative
+  to the root and never reaches the host filesystem;
+* the entry set equals the subsystems ``CLAUDE.md``'s Architecture map declares.
+  That is the code-host-derived arm of BP-0152 rule 8: the repository's own map
+  is the source of truth for the block inventory, so a subsystem added to the
+  map without an entry, or an entry with no map row, reddens.
+
+Refusals print one ``primitives_catalogue:`` line per problem and exit 1. A
+catalogue whose entries are well formed and whose listed paths all exist prints
+one summary line and exits 0.
+
+The loader is PyYAML, pinned at the version the ``primitives-catalogue`` CI job
+installs. It replaced a stdlib-only Markdown-table reader when the catalogue
+moved to YAML only, because the entry shape (groups, roots, docs and adrs per
+primitive) does not fit a four-column table.
 
 What this does not catch, stated so the claim does not outrun it:
 
-* the entry SHAPE — six blocks with identifier, summary, code roots and
-  decision records — is pinned by ``tests/test_check_primitives_catalogue.py``,
-  not by this job;
 * whether an entry still describes the code it points at, and whether a listed
   decision record is still CURRENT: ``.claude/deep-review/`` carries no
   supersession marker, so this check proves each listed record's PATH exists
   and nothing more — BP-0152 rule 6's current-record arm is the named residual;
 * whether an entry that needs a paragraph has been linked out to a document
-  instead of growing in place — that is BP-0152 rule 9, held by review and the
-  rule-10 review cadence.
+  instead of growing in place — BP-0152 rule 9, held by review and the rule-10
+  review cadence;
+* the entry summaries, docs and decision records are authored, not generated.
+  Rule 8's generation arm covers the block inventory only (below); a module
+  added to a primitive's root is not discovered into an entry automatically.
 """
 
 from __future__ import annotations
@@ -33,65 +51,199 @@ import argparse
 import re
 import sys
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
-#: The catalogue's location relative to the repository root.
-CATALOGUE_RELPATH = Path("docs/internal/primitives-catalogue.md")
+import yaml
 
-#: One entry row's first cell: a backticked kebab identifier.
-_ENTRY_CELL = re.compile(r"^`([a-z0-9]+(?:-[a-z0-9]+)*)`$")
-_BACKTICK = re.compile(r"`([^`]+)`")
+#: The catalogue directory, relative to the repository root.
+CATALOGUE_DIR_RELPATH = Path("docs/internal/primitives-catalogue")
+
+#: The metadata file that is not an entry.
+METADATA_FILENAME = "catalogue.yaml"
+
+#: The repository map the block inventory is derived from (BP-0152 rule 8).
+MAP_RELPATH = Path("CLAUDE.md")
+MAP_HEADING = "### Architecture map"
+
+#: Every field an entry must state.
+REQUIRED_FIELDS = ("id", "group", "name", "summary", "roots", "code", "docs", "adrs")
+
+#: The fields whose values are paths checked against the tree.
+LIBRARY_FIELDS = ("roots", "code", "docs", "adrs")
+
+#: The metadata fields the catalogue must state (BP-0152 rule 10).
+REQUIRED_METADATA = ("owner", "review", "next_review")
 
 
 class Entry(NamedTuple):
-    """One primitives-catalogue entry: the four fields the parse pins."""
+    """One primitives-catalogue entry: the eight fields the parse pins."""
 
     identifier: str
+    group: str
+    name: str
     summary: str
+    roots: tuple[str, ...]
     code_roots: tuple[str, ...]
+    docs: tuple[str, ...]
     decision_records: tuple[str, ...]
 
-
-def _cells(line: str) -> list[str]:
-    """A markdown table row's cells, or ``[]`` for a line that is not a row."""
-    stripped = line.strip()
-    if not stripped.startswith("|") or not stripped.endswith("|"):
-        return []
-    return [cell.strip() for cell in stripped[1:-1].split("|")]
+    def paths(self) -> tuple[str, ...]:
+        """Every path this entry lists, in field order."""
+        return self.roots + self.code_roots + self.docs + self.decision_records
 
 
-def parse_catalogue(text: str) -> tuple[Entry, ...]:
-    """The catalogue's entry rows, one ``Entry`` per row, in document order.
+def _load_yaml(path: Path) -> Any:
+    with path.open("r", encoding="utf-8") as handle:
+        return yaml.safe_load(handle)
 
-    An entry row is a table row with exactly four cells whose first cell is a
-    backticked kebab identifier. Paths are read only from the code-roots and
-    decision-records cells: a backticked token in the summary is prose, not a
-    path.
+
+def _missing(value: Any) -> bool:
+    """True when a required field holds nothing."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple)):
+        return not value
+    return False
+
+
+def _parse_entry(filename: str, record: Any) -> tuple[Entry | None, list[str]]:
+    """``(entry, problems)`` for one YAML record read from ``filename``."""
+    if not isinstance(record, dict):
+        return None, [f"{filename}: an entry is not a mapping."]
+    problems: list[str] = []
+    for field in REQUIRED_FIELDS:
+        if _missing(record.get(field)):
+            problems.append(f"{filename}: missing or empty '{field}'.")
+    for field in LIBRARY_FIELDS:
+        value = record.get(field)
+        if value is not None and not (
+            isinstance(value, list) and all(isinstance(item, str) for item in value)
+        ):
+            problems.append(f"{filename}: '{field}' must be a list of paths.")
+    if problems:
+        return None, problems
+    return (
+        Entry(
+            identifier=str(record["id"]).strip(),
+            group=str(record["group"]).strip(),
+            name=str(record["name"]).strip(),
+            summary=str(record["summary"]).strip(),
+            roots=tuple(record["roots"]),
+            code_roots=tuple(record["code"]),
+            docs=tuple(record["docs"]),
+            decision_records=tuple(record["adrs"]),
+        ),
+        [],
+    )
+
+
+def load_entries(directory: Path) -> tuple[tuple[Entry, ...], list[str]]:
+    """Every entry in ``directory``, in filename order, with the parse problems.
+
+    An entry file holds one mapping. A list of mappings is accepted too, so a
+    file may group entries without changing the entry shape.
     """
     entries: list[Entry] = []
-    for line in text.splitlines():
-        cells = _cells(line)
-        if len(cells) != 4:
+    problems: list[str] = []
+    for path in sorted(directory.glob("*.yaml")):
+        if path.name == METADATA_FILENAME:
             continue
-        match = _ENTRY_CELL.match(cells[0])
-        if match is None:
+        try:
+            document = _load_yaml(path)
+        except yaml.YAMLError as exc:
+            problems.append(f"{path.name}: not valid YAML: {exc}")
             continue
-        entries.append(
-            Entry(
-                identifier=match.group(1),
-                summary=cells[1],
-                code_roots=tuple(_BACKTICK.findall(cells[2])),
-                decision_records=tuple(_BACKTICK.findall(cells[3])),
-            )
-        )
-    return tuple(entries)
+        records = document if isinstance(document, list) else [document]
+        for record in records:
+            entry, entry_problems = _parse_entry(path.name, record)
+            problems.extend(entry_problems)
+            if entry is not None:
+                entries.append(entry)
+    return tuple(entries), problems
+
+
+def _metadata_problems(directory: Path) -> list[str]:
+    """Every problem with ``catalogue.yaml`` under ``directory``."""
+    path = directory / METADATA_FILENAME
+    if not path.is_file():
+        return [f"{METADATA_FILENAME}: missing from {CATALOGUE_DIR_RELPATH}."]
+    try:
+        document = _load_yaml(path)
+    except yaml.YAMLError as exc:
+        return [f"{METADATA_FILENAME}: not valid YAML: {exc}"]
+    if not isinstance(document, dict):
+        return [f"{METADATA_FILENAME}: not a mapping."]
+    return [
+        f"{METADATA_FILENAME}: missing or empty '{field}'."
+        for field in REQUIRED_METADATA
+        if _missing(document.get(field))
+    ]
+
+
+def _slugify(label: str) -> str:
+    """A subsystem label's identifier: lower case, runs of non-alnum as one dash."""
+    return re.sub(r"[^a-z0-9]+", "-", label.strip().lower()).strip("-")
+
+
+def _expected_blocks(root: Path) -> tuple[str, ...] | None:
+    """The subsystems ``CLAUDE.md``'s Architecture map declares, or ``None``.
+
+    ``None`` means the file or the heading is absent, so the inventory arm has no
+    source to compare against and abstains. A heading that is present but
+    declares no rows is a problem the caller reports.
+    """
+    try:
+        text = (root / MAP_RELPATH).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if MAP_HEADING not in lines:
+        return None
+    blocks: list[str] = []
+    started = False
+    for line in lines[lines.index(MAP_HEADING) + 1 :]:
+        stripped = line.strip()
+        if not stripped or not stripped.startswith("|"):
+            if started:
+                break
+            continue
+        started = True
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) < 3 or not cells[0]:
+            continue
+        if set(cells[0]) <= {"-", ":"} or cells[0] == "Subsystem":
+            continue
+        blocks.append(_slugify(cells[0]))
+    return tuple(blocks)
+
+
+def _inventory_problems(root: Path, identifiers: list[str]) -> list[str]:
+    """Problems where the catalogue's entry set and the Architecture map differ."""
+    expected = _expected_blocks(root)
+    if expected is None:
+        return []
+    if not expected:
+        return [f"{MAP_RELPATH}: '{MAP_HEADING}' declares no subsystems."]
+    problems = [
+        f"CLAUDE.md names subsystem '{block}' with no catalogue entry."
+        for block in expected
+        if block not in identifiers
+    ]
+    problems.extend(
+        f"catalogue entry '{identifier}' has no CLAUDE.md Architecture map row."
+        for identifier in identifiers
+        if identifier not in expected
+    )
+    return problems
 
 
 def _listed_paths(entries: tuple[Entry, ...]) -> dict[str, list[str]]:
     """Every listed path mapped to the entries that list it, in first-seen order."""
     listed: dict[str, list[str]] = {}
     for entry in entries:
-        for path in (*entry.code_roots, *entry.decision_records):
+        for path in entry.paths():
             listed.setdefault(path, []).append(entry.identifier)
     return listed
 
@@ -108,20 +260,29 @@ def _escapes_root(path: str) -> bool:
 
 def check(root: Path) -> tuple[list[str], int, int]:
     """``(problems, entry count, listed-path count)`` for the catalogue under root."""
-    try:
-        text = (root / CATALOGUE_RELPATH).read_text(encoding="utf-8")
-    except OSError as exc:
-        return ([f"cannot read {CATALOGUE_RELPATH}: {exc}"], 0, 0)
-    entries = parse_catalogue(text)
+    directory = root / CATALOGUE_DIR_RELPATH
+    if not directory.is_dir():
+        return ([f"cannot read {CATALOGUE_DIR_RELPATH}: directory missing"], 0, 0)
+    entries, problems = load_entries(directory)
+    problems.extend(_metadata_problems(directory))
     if not entries:
-        return ([f"{CATALOGUE_RELPATH} lists no entries."], 0, 0)
+        problems.append(f"{CATALOGUE_DIR_RELPATH} lists no entries.")
+    identifiers = [entry.identifier for entry in entries]
+    for duplicate in sorted({name for name in identifiers if identifiers.count(name) > 1}):
+        problems.append(f"duplicate entry id '{duplicate}'.")
+    problems.extend(_inventory_problems(root, identifiers))
     listed = _listed_paths(entries)
-    problems: list[str] = []
     for path in listed:
         if _escapes_root(path):
             problems.append(f"path '{path}' escapes the repository root.")
         elif not (root / path).exists():
             problems.append(f"missing path '{path}' (listed by {_join(listed[path])}).")
+    for entry in entries:
+        for path in entry.roots:
+            if not (root / path).is_dir():
+                problems.append(
+                    f"root '{path}' is not a directory (listed by `{entry.identifier}`)."
+                )
     return (problems, len(entries), len(listed))
 
 
@@ -130,14 +291,17 @@ def _join(identifiers: list[str]) -> str:
 
 
 def problems(root: Path) -> list[str]:
-    """Every problem with the primitives catalogue under ``root``, in path order."""
+    """Every problem with the primitives catalogue under ``root``, in discovery order."""
     found, _entries, _paths = check(root)
     return found
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Check that every path the primitives catalogue lists exists."
+        description=(
+            "Check that the primitives catalogue is well formed and every path"
+            " it lists exists."
+        )
     )
     parser.add_argument(
         "--root",

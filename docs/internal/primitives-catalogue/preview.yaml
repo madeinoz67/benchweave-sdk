@@ -1,0 +1,18 @@
+id: preview
+group: presentation
+name: Preview
+summary: >-
+  The offline presentation validator and projections behind `check-ui` and the
+  host loader; the two halves must agree (SRF-2).
+roots:
+  - src/benchweave_sdk/
+code:
+  - src/benchweave_sdk/preview_models.py
+  - src/benchweave_sdk/presentation.py
+  - src/benchweave_sdk/fixtures.py
+  - src/benchweave_sdk/cli.py
+docs:
+  - docs/internal/invariants.md
+adrs:
+  - .claude/deep-review/2026-10-04-issue308-sdk-shim-design.md
+  - .claude/deep-review/2026-10-17-issue460-ui-contract-migration-design.md

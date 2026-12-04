@@ -415,16 +415,20 @@ jobs:
           wait "$PID"
 
   primitives-catalogue:
-    # BP-0152 rule 6: every path the primitives catalogue lists must exist.
-    # stdlib only — no uv sync, no install. The named residual (a listed
-    # decision record's currency: `.claude/deep-review/` carries no
-    # supersession marker) is in the checker's docstring and the catalogue's
-    # own note. Advisory for now — no ruleset requires this job yet.
+    # BP-0152 rules 6 and 8: the YAML catalogue must be well formed, every path
+    # it lists must exist, and its entry set must match CLAUDE.md's Architecture
+    # map. The catalogue is YAML, so the runner needs PyYAML — one
+    # pinned install, still no uv sync and no project install. The named
+    # residual (a listed decision record's currency: `.claude/deep-review/`
+    # carries no supersession marker) is in the checker's docstring and the
+    # catalogue's own note. Advisory for now — no ruleset requires this job yet.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check the primitives catalogue's paths
+      - name: Install the YAML loader the catalogue check needs
+        run: python3 -m pip install --quiet 'pyyaml==6.0.3'
+      - name: Check the primitives catalogue
         run: python3 scripts/check_primitives_catalogue.py
 
   browser:
