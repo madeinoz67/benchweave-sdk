@@ -142,8 +142,10 @@ strict = true
 # was the one typed surface CI never checked. Per-file, not the whole dir —
 # the older scripts predate strict typing and stay outside the gate. The PR
 # template checker joins it (BP-0153 rule 8): it gates every change, so it is
-# worth the same typing gate.
-files = ["src", "scripts/claim_lane.py", "scripts/check_pr_template.py"]
+# worth the same typing gate. The primitives-catalogue checker joins it
+# (BP-0152 rule 6): it gates every pull request, so it is worth the same
+# typing gate.
+files = ["src", "scripts/claim_lane.py", "scripts/check_pr_template.py", "scripts/check_primitives_catalogue.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

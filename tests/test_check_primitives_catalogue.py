@@ -39,6 +39,7 @@ status on the pull request, not as a red test.
 from __future__ import annotations
 
 import importlib.util
+import tomllib
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -292,3 +293,8 @@ def test_the_agent_instruction_files_link_the_catalogue() -> None:
     for name in ("CLAUDE.md", "AGENTS.md"):
         text = (REPO / name).read_text(encoding="utf-8")
         assert "docs/internal/primitives-catalogue.yaml" in text, name
+
+
+def test_the_mypy_gate_covers_the_checker() -> None:
+    config = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "scripts/check_primitives_catalogue.py" in config["tool"]["mypy"]["files"]
