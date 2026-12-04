@@ -93,7 +93,9 @@ passes.
 | Preview | `preview_models.py`, `presentation.py`, `fixtures.py`; the `preview-ui` shim in `cli.py` | The offline presentation validator and projections behind `check-ui` and the standalone host's loader; `preview-ui` delegates to `benchweave_sdk_server` |
 | Packaging | `pyproject.toml`, `hatch_build.py` | Wheel/sdist contents; vendored-tree verification before packaging |
 
-Reference docs: `docs/internal/invariants.md` (STD/PKG/SRF/TWO),
+Reference docs: `docs/internal/primitives-catalogue.md` (the primitives catalogue — the
+building blocks, their code roots and their decision records),
+`docs/internal/invariants.md` (STD/PKG/SRF/TWO),
 `docs/internal/review-rubric.md` (the gated review protocol),
 `docs/internal/drift-and-obligations.md` (cross-surface obligations + the CI map).
 
