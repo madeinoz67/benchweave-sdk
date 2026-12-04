@@ -93,9 +93,9 @@ passes.
 | Preview | `preview_models.py`, `presentation.py`, `fixtures.py`; the `preview-ui` shim in `cli.py` | The offline presentation validator and projections behind `check-ui` and the standalone host's loader; `preview-ui` delegates to `benchweave_sdk_server` |
 | Packaging | `pyproject.toml`, `hatch_build.py` | Wheel/sdist contents; vendored-tree verification before packaging |
 
-Reference docs: `docs/internal/primitives-catalogue/` (the primitives catalogue — one
-YAML entry per building block, with its code roots, docs and decision records; the
-`catalogue.yaml` beside them carries the owner and the review cadence),
+Reference docs: `docs/internal/primitives-catalogue.yaml` (the primitives catalogue — one
+YAML file, one entry per building block, with its code roots, docs and decision records,
+beside the owner and the review cadence),
 `docs/internal/invariants.md` (STD/PKG/SRF/TWO),
 `docs/internal/review-rubric.md` (the gated review protocol),
 `docs/internal/drift-and-obligations.md` (cross-surface obligations + the CI map).
