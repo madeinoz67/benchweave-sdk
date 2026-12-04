@@ -15,6 +15,8 @@ Arms:
 * the shipped catalogue passes the check (AC-1);
 * a renamed or deleted listed path is reported BY NAME and the run exits 1
   (AC-2);
+* a listed path that escapes the repository root is refused, so the
+  existence assertion stays relative to the root;
 * the pull request template and both agent instruction files link the catalogue
   (AC-4, BP-0152 rule 5);
 * the catalogue states its owner and review interval (AC-5).
@@ -137,6 +139,20 @@ def test_a_catalogue_with_no_entries_is_refused(tmp_path: Path) -> None:
     catalogue.write_text("# The primitives catalogue\n\nno table here\n", encoding="utf-8")
     found = checker.problems(tmp_path)
     assert found and "no entries" in found[0]
+
+
+def test_a_listed_path_that_escapes_the_root_is_refused(tmp_path: Path) -> None:
+    catalogue = tmp_path / "docs" / "internal" / "primitives-catalogue.md"
+    catalogue.parent.mkdir(parents=True, exist_ok=True)
+    catalogue.write_text(
+        "| Identifier | Summary | Code roots | Decision records |\n"
+        "|---|---|---|---|\n"
+        "| `demo` | one block | `/etc/passwd`, `../up.py` | `docs/internal/invariants.md` |\n",
+        encoding="utf-8",
+    )
+    found = checker.problems(tmp_path)
+    assert any("escapes" in problem and "/etc/passwd" in problem for problem in found)
+    assert any("escapes" in problem and "../up.py" in problem for problem in found)
 
 
 def test_the_catalogue_states_its_owner_and_review_interval() -> None:

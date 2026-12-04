@@ -4,7 +4,9 @@
 BP-0152 rule 6: the primitives catalogue is checked in CI. This script reads
 ``docs/internal/primitives-catalogue.md`` and asserts that every path listed in
 an entry's code-roots and decision-records columns exists relative to the
-repository root. It is deliberately stdlib-only so the workflow runs it without
+repository root. A listed path that is absolute or climbs out with ``..`` is
+refused, so the assertion stays relative to the root and never reaches the host
+filesystem. It is deliberately stdlib-only so the workflow runs it without
 a sync or an install.
 
 Refusals print one ``primitives_catalogue:`` line per problem, naming the
@@ -30,7 +32,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 #: The catalogue's location relative to the repository root.
@@ -94,6 +96,16 @@ def _listed_paths(entries: tuple[Entry, ...]) -> dict[str, list[str]]:
     return listed
 
 
+def _escapes_root(path: str) -> bool:
+    """True when a listed path is absolute or climbs out with ``..``.
+
+    The check asserts existence RELATIVE to the repository root; a path that
+    escapes would silently assert against the host filesystem instead.
+    """
+    posix = PurePosixPath(path)
+    return posix.is_absolute() or ".." in posix.parts
+
+
 def check(root: Path) -> tuple[list[str], int, int]:
     """``(problems, entry count, listed-path count)`` for the catalogue under root."""
     try:
@@ -104,11 +116,12 @@ def check(root: Path) -> tuple[list[str], int, int]:
     if not entries:
         return ([f"{CATALOGUE_RELPATH} lists no entries."], 0, 0)
     listed = _listed_paths(entries)
-    problems = [
-        f"missing path '{path}' (listed by {_join(listed[path])})."
-        for path in listed
-        if not (root / path).exists()
-    ]
+    problems: list[str] = []
+    for path in listed:
+        if _escapes_root(path):
+            problems.append(f"path '{path}' escapes the repository root.")
+        elif not (root / path).exists():
+            problems.append(f"missing path '{path}' (listed by {_join(listed[path])}).")
     return (problems, len(entries), len(listed))
 
 
