@@ -455,5 +455,5 @@ inert by design. T5 correct-as-is — the anchor carrier derives the version fro
 Gate evidence at the cut tree: `ruff check .` "All checks passed"; bare `mypy`
 "no issues found in 55 source files"; `sync-standards --check` "committed lock
 and vendored tree agree"; `benchweave-sdk --version` → 0.26.0. Full suite read
-from junitxml, not a summary line: recorded below this line by the operator
-before the tag.
+from the junitxml attributes, not a summary line: 3367 collected, 3354 passed,
+13 skipped, 0 failures, 0 errors, at the cut tree.
