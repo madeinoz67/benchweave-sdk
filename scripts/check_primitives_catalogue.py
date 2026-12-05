@@ -77,8 +77,10 @@ What this does not catch, stated so the claim does not outrun it:
 * a key that repeats across an ``!!omap`` or ``!!pairs`` value. The loader builds
   each as a sequence of one-pair mappings, so no one mapping gives the key twice;
 * a key a merge brings in, which the mapping gives again or which a second
-  source gives too. The mapping takes its own, or the earlier source's: the
-  merge's own rule, and not a repeat of one mapping's pairs.
+  source gives too. The mapping takes its own. Of the sources, a list merge
+  keeps the earlier anchor's value and two merge keys in one mapping keep
+  the later key's: the merge's own rules, and not a repeat of one mapping's
+  pairs.
 """
 
 from __future__ import annotations
