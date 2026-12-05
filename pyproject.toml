@@ -109,6 +109,9 @@ dev = [
   "mypy>=1.11",
   "ruff>=0.6",
   "types-jsonschema>=4.26.0.20260518",
+  # The YAML catalogue checker rides the typing gate and imports PyYAML; the
+  # stubs stay dev-only, so the published wheel is unchanged.
+  "types-PyYAML>=6.0.12",
   # Dev-only so CI mypy resolves the optional signing imports; the published
   # wheel keeps cryptography optional via the `signing` extra (issue #223).
   "cryptography>=45",
