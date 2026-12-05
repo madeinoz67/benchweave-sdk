@@ -422,6 +422,10 @@ jobs:
     # residual (a listed decision record's currency: `.claude/deep-review/`
     # carries no supersession marker) is in the checker's docstring and the
     # catalogue's own note. Advisory for now — no ruleset requires this job yet.
+    # The version pin is a deliberate accept while that holds; when a ruleset
+    # requires this job, the shape is a committed requirements file installed
+    # with `--require-hashes -r` — the 29 pyyaml 6.0.3 hashes `uv.lock` holds at
+    # 73d7e011.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

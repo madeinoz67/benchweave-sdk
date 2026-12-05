@@ -32,14 +32,27 @@ Arms:
   BP-0152 rule 5);
 * the typing gate still covers the checker, pinned as the whole expected list of
   ``[tool.mypy] files`` — so a value that narrows to a string or drops a path
-  reddens this test instead of quietly shrinking the gate's reach.
+  reddens this test instead of quietly shrinking the gate's reach;
+* a compared or formatted scalar that YAML did not parse as a string — an
+  entry's ``id``, ``group``, ``name`` or ``summary``, or the catalogue's
+  ``owner``, ``review`` or ``next_review``, an unquoted date included — is
+  refused by field name (AC-1 of tracker benchweave#733);
+* a catalogue the loader cannot read (not UTF-8, or nested past the
+  interpreter's recursion limit) is named at both load sites — the run
+  ``main`` makes and ``load_entries`` — instead of ending as a traceback, and
+  so are a ``CLAUDE.md`` that is not UTF-8 and a listed path the filesystem
+  will not examine (AC-2 of #733);
+* the advisory ``primitives-catalogue`` job still installs PyYAML by version
+  pin, and the comment beside it carries that pin's explicit accept and names
+  the hash route for when a ruleset requires the job (AC-3 of #733).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
 still the current one — ``.claude/deep-review/`` carries no supersession marker,
 so the check proves each listed record's path exists and nothing more. The
-workflow file itself is not parsed here; a broken workflow shows as a missing
-status on the pull request, not as a red test. The typing-gate pin holds the
+workflow file's commands are not run here — one arm reads the advisory job's
+install line and its comment, nothing more — so a broken workflow shows as a
+missing status on the pull request, not as a red test. The typing-gate pin holds the
 gate's reach fixed rather than extending it: a file legitimately joining
 ``[tool.mypy] files`` must move the pin in the same change, which is the pin's
 purpose and not a gap it leaves open.
@@ -48,7 +61,9 @@ purpose and not a gap it leaves open.
 from __future__ import annotations
 
 import importlib.util
+import re
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -329,3 +344,220 @@ def test_the_mypy_gate_covers_the_checker() -> None:
         "the typing gate's reach changed: [tool.mypy] files must stay exactly "
         f"{MYPY_GATE_FILES!r}, or this pin must move with it in the same change."
     )
+
+
+# --- Tracker benchweave#733: the hardening arms. They append after the
+# typing-gate pin, so a change that edits a test higher in this module merges
+# cleanly with them.
+
+#: A value of every kind YAML produces that is not a string, each with the name
+#: the refusal gives it.
+NON_STRINGS = [
+    (123, "int"),
+    (1.5, "float"),
+    (True, "bool"),
+    ({"a": "b"}, "a mapping"),
+    (["x"], "a list"),
+]
+NON_STRING_IDS = ["int", "float", "bool", "mapping", "list"]
+
+
+def _touch_demo_tree(root: Path) -> None:
+    """Every path the demo entry lists, so the one problem a test plants is the only one."""
+    _touch(
+        root,
+        "src/demo/",
+        "src/demo/demo.py",
+        "docs/internal/invariants.md",
+        "docs/adr/0001-demo.md",
+    )
+
+
+@pytest.mark.parametrize(("value", "kind"), NON_STRINGS, ids=NON_STRING_IDS)
+@pytest.mark.parametrize("field", ["id", "group", "name", "summary"])
+def test_a_non_string_entry_scalar_is_refused_by_field_name(
+    tmp_path: Path, field: str, value: Any, kind: str
+) -> None:
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(tmp_path, {"demo": _entry(**{field: value})}, map_labels=["Demo"])
+    found = checker.problems(tmp_path)
+    assert found[:1] == [f"entries[0]: '{field}' must be a string, not {kind}."]
+
+
+@pytest.mark.parametrize(("value", "kind"), NON_STRINGS, ids=NON_STRING_IDS)
+@pytest.mark.parametrize("field", ["owner", "review", "next_review"])
+def test_a_non_string_catalogue_metadata_scalar_is_refused_by_field_name(
+    tmp_path: Path, field: str, value: Any, kind: str
+) -> None:
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(tmp_path, {"demo": _entry()}, metadata={**_metadata(), field: value})
+    found = checker.problems(tmp_path)
+    assert found[:1] == [f"{checker.CATALOGUE_RELPATH}: '{field}' must be a string, not {kind}."]
+
+
+def test_an_unquoted_next_review_date_is_refused_as_a_non_string(tmp_path: Path) -> None:
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(tmp_path, {"demo": _entry()})
+    path = tmp_path / "docs" / "internal" / "primitives-catalogue.yaml"
+    quoted = path.read_text(encoding="utf-8")
+    # PyYAML resolves an unquoted ISO date to a datetime.date, not a string.
+    unquoted, replacements = re.subn(
+        r"next_review: (['\"]?)2027-06-04\1", "next_review: 2027-06-04", quoted
+    )
+    assert replacements == 1, quoted
+    path.write_text(unquoted, encoding="utf-8")
+    found = checker.problems(tmp_path)
+    assert found[:1] == [
+        f"{checker.CATALOGUE_RELPATH}: 'next_review' must be a string, not date."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "where", "location"),
+    [("summary", "entry", "entries[0]"), ("owner", "metadata", str(checker.CATALOGUE_RELPATH))],
+    ids=["entry", "metadata"],
+)
+def test_a_blank_string_is_still_missing_or_empty_not_mistyped(
+    tmp_path: Path, field: str, where: str, location: str
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #733 too. It holds
+    the typed refusal to the kind of the value, so tightening cannot turn a
+    blank string into a type problem."""
+    _touch_demo_tree(tmp_path)
+    if where == "entry":
+        _write_catalogue(tmp_path, {"demo": _entry(**{field: "  \n"})}, map_labels=["Demo"])
+    else:
+        _write_catalogue(tmp_path, {"demo": _entry()}, metadata={**_metadata(), field: "  \n"})
+    found = checker.problems(tmp_path)
+    assert found[:1] == [f"{location}: missing or empty '{field}'."]
+
+
+#: Past the nesting depth at which PyYAML's loader raises RecursionError on
+#: Python 3.13 at the default recursion limit of 1000: measured from 495 in a
+#: bare run and from 480 under pytest. Depth 100 loads.
+TOO_DEEP = 2000
+
+#: The prefix ``main`` puts on every problem line it prints.
+PREFIX = "primitives_catalogue: "
+
+
+def _mirror(root: Path) -> Path:
+    """A clean mirror of the shipped catalogue tree; the catalogue's path."""
+    _mirror_catalogue_tree(root)
+    return root / "docs" / "internal" / "primitives-catalogue.yaml"
+
+
+def _append_a_non_utf8_byte(path: Path) -> None:
+    path.write_bytes(path.read_bytes() + b"\n# caf\xe9\n")
+
+
+def _nest(path: Path, depth: int) -> None:
+    """Append a key whose value is ``depth`` sequences deep."""
+    padding = f"padding: {'[' * depth}{']' * depth}\n"
+    path.write_text(path.read_text(encoding="utf-8") + padding, encoding="utf-8")
+
+
+def _nest_past_the_recursion_limit(path: Path) -> None:
+    _nest(path, TOO_DEEP)
+
+
+def _named_by_main(root: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """The problem lines ``main`` prints for the tree at ``root``, prefix removed."""
+    code = checker.main(["--root", str(root)])
+    captured = capsys.readouterr()
+    assert (code, captured.out) == (1, ""), captured.err
+    return [line.removeprefix(PREFIX) for line in captured.err.splitlines()]
+
+
+def _named_by_load_entries(
+    root: Path, _capsys: pytest.CaptureFixture[str]
+) -> list[str]:
+    """The problems ``load_entries`` returns for the catalogue under ``root``."""
+    catalogue = root / "docs" / "internal" / "primitives-catalogue.yaml"
+    entries, found = checker.load_entries(catalogue)
+    assert entries == ()
+    return found
+
+
+@pytest.mark.parametrize(
+    "load", [_named_by_main, _named_by_load_entries], ids=["main", "load_entries"]
+)
+@pytest.mark.parametrize(
+    ("corrupt", "named"),
+    [
+        (_append_a_non_utf8_byte, "not UTF-8 text"),
+        (_nest_past_the_recursion_limit, "nested too deeply to load"),
+    ],
+    ids=["not-utf8", "nested-too-deeply"],
+)
+def test_a_catalogue_the_loader_cannot_read_is_named_at_both_load_sites(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    corrupt: Callable[[Path], None],
+    named: str,
+    load: Callable[[Path, pytest.CaptureFixture[str]], list[str]],
+) -> None:
+    corrupt(_mirror(tmp_path))
+    found = load(tmp_path, capsys)
+    assert len(found) == 1, found
+    assert found[0].startswith(f"{checker.CATALOGUE_RELPATH}: {named}: ")
+
+
+@pytest.mark.parametrize("field", ["code", "roots"])
+def test_a_listed_path_with_a_component_too_long_for_the_filesystem_is_named(
+    tmp_path: Path, field: str
+) -> None:
+    """The arm pins that the run ends in a line naming the path. On macOS and
+    Linux the probe raises ``ENAMETOOLONG`` on the unfixed checker, which is the
+    red. A filesystem that answers the probe for a too-long name by reporting
+    it not found gives the ordinary missing-path line, so the arm is a pin there."""
+    _touch_demo_tree(tmp_path)
+    too_long = f"src/{'a' * 300}"
+    record = _entry()
+    record[field] = [*record[field], f"{too_long}/" if field == "roots" else too_long]
+    _write_catalogue(tmp_path, {"demo": record})
+    found = checker.problems(tmp_path)
+    assert found, "the long component was not reported"
+    assert found[0].startswith(("cannot examine path ", "missing path ")), found[0]
+    assert too_long in found[0] and "`demo`" in found[0], found[0]
+
+
+def test_a_claude_md_that_is_not_utf8_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _mirror(tmp_path)
+    _append_a_non_utf8_byte(tmp_path / "CLAUDE.md")
+    found = _named_by_main(tmp_path, capsys)
+    assert len(found) == 1, found
+    assert found[0].startswith(f"{checker.MAP_RELPATH}: not UTF-8 text: ")
+
+
+def test_a_catalogue_nested_within_the_loader_s_limit_still_passes(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #733 too. It holds
+    the nesting refusal to documents that overflow the loader."""
+    _nest(_mirror(tmp_path), 100)
+    assert checker.problems(tmp_path) == []
+
+
+def test_an_absent_claude_md_still_lets_the_inventory_arm_abstain(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #733 too. An absent
+    map is the inventory arm's documented abstention, and naming a map that is
+    not UTF-8 must leave it alone."""
+    _mirror(tmp_path)
+    (tmp_path / "CLAUDE.md").unlink()
+    assert checker.problems(tmp_path) == []
+
+
+def test_the_advisory_job_accepts_its_version_pin_and_names_the_hash_route() -> None:
+    """The install line is the same before and after #733; the comment is the
+    red. The pin and its accept travel together: a job that moves to the hash
+    route moves this arm with it."""
+    text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    steps = yaml.safe_load(text)["jobs"]["primitives-catalogue"]["steps"]
+    assert [step["run"] for step in steps if "pip install" in step.get("run", "")] == [
+        "python3 -m pip install --quiet 'pyyaml==6.0.3'"
+    ]
+    comment = re.search(r"^  primitives-catalogue:\n((?:    #[^\n]*\n)+)", text, re.MULTILINE)
+    assert comment is not None, "the job has no comment under its header"
+    for expected in ("--require-hashes -r", "uv.lock", "accept"):
+        assert expected in comment[1], expected
