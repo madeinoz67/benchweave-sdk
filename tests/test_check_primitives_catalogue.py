@@ -53,7 +53,21 @@ Arms:
   break — in an entry id, a listed path or the identifier list beside one —
   cannot start a log line or a workflow command, an unprintable character is
   written as an escape, and a refusal whose own text from the loader spans
-  lines prints as one (AC-3 of tracker benchweave#736).
+  lines prints as one (AC-3 of tracker benchweave#736);
+* a key one mapping gives twice is refused at the load, at both load sites, with
+  one line that names the key and the line of each occurrence — in an entry, in
+  the metadata, in the list key, in a mapping the checker never reads, in a
+  flow-style mapping, in a mapping that exists only as a merge value, for the
+  value key, and for two spellings the loader builds as one key, a trailing
+  space, ``~`` and ``null``, ``yes`` and ``true``, ``1`` and ``1.0``. A key that
+  holds a line break is named on one printable line (AC-1 to AC-3 of tracker
+  benchweave#739);
+* pins for what is not a repeat, so the refusal stays the loader's own meaning: a
+  key belongs to one mapping and not to the document; a merged pair is not one of
+  the mapping's own; the scan runs once per mapping; ``<<`` is not a key of the
+  mapping; ``id`` and ``ID`` are two keys; ``=`` is one; a block scalar and a
+  comment are not keys; and a key the loader cannot hash keeps the loader's own
+  refusal. Each pin passes on the checker before #739 too (AC-4 of #739).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -927,3 +941,489 @@ def test_a_refusal_whose_own_text_spans_lines_prints_as_one_line(
     found = _refusals(tmp_path, capsys)
     assert len(found) == 1, found
     assert found[0].startswith(f"{checker.CATALOGUE_RELPATH}: not readable YAML: "), found[0]
+
+
+# --- Tracker benchweave#739: a key one mapping gives twice. They append after the
+# #736 arms, for the same reason those append after the #733 arms.
+
+#: The metadata and the demo entry as raw text. ``yaml.safe_dump`` cannot write a key
+#: twice, so a catalogue that gives one is written as raw text.
+RAW_METADATA = "owner: Stephen\nreview: every six months\nnext_review: '2027-06-04'\n"
+RAW_ENTRY_PATHS = (
+    "    roots:\n      - src/demo/\n"
+    "    code:\n      - src/demo/demo.py\n"
+    "    docs:\n      - docs/internal/invariants.md\n"
+    "    adrs:\n      - docs/adr/0001-demo.md\n"
+)
+
+
+def _raw_entry(more: str = "") -> str:
+    """``entries`` holding the demo entry, with ``more`` as lines after its ``summary``."""
+    head = "entries:\n  - id: demo\n    group: demo\n    name: Demo\n    summary: One block.\n"
+    return head + more + RAW_ENTRY_PATHS
+
+
+def _write_raw_catalogue(root: Path, text: str, map_labels: list[str] | None = None) -> Path:
+    """Write ``text`` as the catalogue under ``root``, and its map; the catalogue's path."""
+    path = root / "docs" / "internal" / "primitives-catalogue.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    _write_map(root, map_labels if map_labels is not None else ["Demo"])
+    return path
+
+
+#: A key holding a line break, then the text of a workflow command: read from the start
+#: of a log line, a runner takes the second line for the command. The escape is the two
+#: characters backslash and n, as a catalogue writes it.
+BREAKING_KEY = '"x\\n::error::forged"'
+
+#: The catalogue that gives that key twice: once before the metadata, once after the entry.
+CATALOGUE_WITH_A_REPEATED_BREAKING_KEY = (
+    BREAKING_KEY + ": 1\n" + RAW_METADATA + _raw_entry() + BREAKING_KEY + ": 2\n"
+)
+
+#: The entry is only a merge of an anchored mapping that gives ``id`` twice.
+CATALOGUE_MERGING_A_REPEAT = """\
+owner: Stephen
+review: every six months
+next_review: '2027-06-04'
+entries:
+  - <<: &b
+      id: demo
+      id: other
+    group: demo
+    name: Demo
+    summary: One block.
+    roots:
+      - src/demo/
+    code:
+      - src/demo/demo.py
+    docs:
+      - docs/internal/invariants.md
+    adrs:
+      - docs/adr/0001-demo.md
+"""
+
+#: A catalogue that gives one key twice, on a tree whose only problem is that key.
+#: Each row: a name; the catalogue; the key's ``repr``, as the refusal names it; every
+#: spelling the catalogue gives the key in, from which the arm reads the line of each
+#: occurrence; and the rows of the map, where ``Demo`` is not the surviving name.
+DUPLICATES = [
+    (
+        "id-replaced",
+        RAW_METADATA + _raw_entry("    id: other\n"),
+        "'id'",
+        ("id: demo", "id: other"),
+        ["Other"],
+    ),
+    ("id-same-value", RAW_METADATA + _raw_entry("    id: demo\n"), "'id'", ("id: demo",), None),
+    (
+        "id-quoted",
+        RAW_METADATA + _raw_entry('    "id": other\n'),
+        "'id'",
+        ("id: demo", '"id": other'),
+        ["Other"],
+    ),
+    (
+        "id-trailing-space",
+        RAW_METADATA + _raw_entry("    id : other\n"),
+        "'id'",
+        ("id: demo", "id : other"),
+        ["Other"],
+    ),
+    (
+        "metadata-owner",
+        "owner: Stephen\nreview: every six months\nowner: Stephen\n"
+        "next_review: '2027-06-04'\n" + _raw_entry(),
+        "'owner'",
+        ("owner: Stephen",),
+        None,
+    ),
+    (
+        "entries-list",
+        RAW_METADATA + "entries:\n  - id: replaced\n" + _raw_entry(),
+        "'entries'",
+        ("entries:",),
+        None,
+    ),
+    (
+        "mapping-never-read",
+        RAW_METADATA + "practices:\n  - id: BP-0152\n    id: BP-0105\n" + _raw_entry(),
+        "'id'",
+        ("id: BP-0152", "id: BP-0105"),
+        None,
+    ),
+    (
+        "flow-style",
+        RAW_METADATA + (
+            "entries:\n"
+            "  - {id: demo, group: demo, name: Demo, summary: One block., roots: [src/demo/],"
+            " code: [src/demo/demo.py], docs: [docs/internal/invariants.md],"
+            " adrs: [docs/adr/0001-demo.md], id: other}\n"
+        ),
+        "'id'",
+        ("id: demo", "id: other"),
+        ["Other"],
+    ),
+    ("merge-value-only", CATALOGUE_MERGING_A_REPEAT, "'id'", ("id: demo", "id: other"), ["Other"]),
+    ("value-key", "= : a\n" + RAW_METADATA + _raw_entry() + "= : a\n", "'='", ("= : a",), None),
+    (
+        "null-spellings",
+        RAW_METADATA + "~: a\nnull: b\n" + _raw_entry(),
+        "None",
+        ("~: a", "null: b"),
+        None,
+    ),
+    (
+        "bool-spellings",
+        RAW_METADATA + "yes: a\ntrue: b\n" + _raw_entry(),
+        "True",
+        ("yes: a", "true: b"),
+        None,
+    ),
+    (
+        "int-and-float",
+        RAW_METADATA + "1: a\n1.0: b\n" + _raw_entry(),
+        "1.0",
+        ("1: a", "1.0: b"),
+        None,
+    ),
+    (
+        "key-with-a-line-break",
+        CATALOGUE_WITH_A_REPEATED_BREAKING_KEY,
+        "'x\\n::error::forged'",
+        (BREAKING_KEY,),
+        None,
+    ),
+]
+
+LOAD_SITES = [
+    (_named_by_main, "not readable YAML"),
+    (_named_by_load_entries, "not valid YAML"),
+]
+
+
+def _lines_giving(text: str, spellings: tuple[str, ...]) -> list[int]:
+    """The numbers of the lines of ``text`` that give the key, in any of ``spellings``.
+
+    The arm reads the line of each occurrence from the catalogue itself, so a line
+    number in a refusal is held to the text and not to a second copy of it.
+    """
+    return sorted(
+        number
+        for spelling in spellings
+        for number, line in enumerate(text.split("\n"), 1)
+        if spelling in line
+    )
+
+
+def _repeated_key_line(
+    root: Path,
+    capsys: pytest.CaptureFixture[str],
+    load: Callable[[Path, pytest.CaptureFixture[str]], list[str]],
+    named: str,
+    text: str,
+    key: str,
+    spellings: tuple[str, ...],
+    map_labels: list[str] | None,
+) -> None:
+    """Hold ``load`` to the one problem line a catalogue that gives a key twice gets.
+
+    The catalogue stands on a tree whose only problem is that key. The line is held to
+    its prefix, to the key's ``repr`` beside the word ``duplicate``, and to the line of
+    the first and of the repeated occurrence.
+    """
+    _touch_demo_tree(root)
+    _write_raw_catalogue(root, text, map_labels)
+    found = load(root, capsys)
+    assert len(found) == 1, found
+    given = _lines_giving(text, spellings)
+    assert len(given) == 2, given
+    line = found[0]
+    assert line.startswith(f"{checker.CATALOGUE_RELPATH}: {named}: "), line
+    assert f"duplicate key {key}" in line, line
+    assert f"first given at line {given[0]}, column" in line, line
+    assert line.rsplit(", line ", 1)[-1].startswith(f"{given[1]}, column"), line
+
+
+@pytest.mark.parametrize(("load", "named"), LOAD_SITES, ids=["main", "load_entries"])
+@pytest.mark.parametrize(
+    ("name", "text", "key", "spellings", "map_labels"),
+    DUPLICATES,
+    ids=[row[0] for row in DUPLICATES],
+)
+def test_a_key_one_mapping_gives_twice_is_refused_at_both_load_sites(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    load: Callable[[Path, pytest.CaptureFixture[str]], list[str]],
+    named: str,
+    name: str,
+    text: str,
+    key: str,
+    spellings: tuple[str, ...],
+    map_labels: list[str] | None,
+) -> None:
+    """A red arm: at base the loader kept the later value and the run ended ``1 entries,
+    4 paths, all present.`` The entry's identity could be replaced with no refusal.
+
+    The keys are compared as the loader builds them, never as the file spells them:
+    ``id`` and ``"id"`` are one key, and so are ``id`` and ``id `` with a trailing
+    space, ``~`` and ``null``, ``yes`` and ``true``, ``1`` and ``1.0``. Every mapping
+    counts, a mapping the checker never reads and one that exists only as a merge
+    value included. The value key ``=`` counts as the key ``'='``."""
+    _repeated_key_line(tmp_path, capsys, load, named, text, key, spellings, map_labels)
+
+
+def test_a_repeated_key_holding_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Holds the new refusal to the one-line rule at the print site. A red arm: at base
+    the run ended ``all present.`` The key's ``repr`` carries its line break as an
+    escape, and the loader's mark carries a line break of its own. Both must reach the
+    log as one printable line, and no line may start a workflow command."""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, CATALOGUE_WITH_A_REPEATED_BREAKING_KEY)
+    assert checker.main(["--root", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "", captured.out
+    lines = _physical_lines(captured.err)
+    assert len(lines) == 1, lines
+    [line] = lines
+    assert line.startswith(
+        PREFIX + f"{checker.CATALOGUE_RELPATH}: not readable YAML: found duplicate key "
+    ), line
+    assert "'x\\n::error::forged'" in line, line
+    assert line.isprintable(), line
+    assert not line.startswith(("::", "##[")), line
+
+
+# --- The pins. Each passes on the checker before #739 too, and holds the refusal to
+# the loader's own meaning: none is red evidence for the defect.
+
+#: Two catalogues where ``id`` is one key of each of two mappings.
+SAME_KEY_TWO_MAPPINGS = [
+    (
+        "two-entries",
+        RAW_METADATA
+        + _raw_entry()
+        + "  - id: demo-again\n    group: demo\n    name: Demo again\n"
+        "    summary: Another block.\n"
+        + RAW_ENTRY_PATHS,
+        ["Demo", "Demo again"],
+    ),
+    ("two-levels", RAW_METADATA + "practices:\n  - id: BP-0152\n" + _raw_entry(), None),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "map_labels"),
+    SAME_KEY_TWO_MAPPINGS,
+    ids=[row[0] for row in SAME_KEY_TWO_MAPPINGS],
+)
+def test_the_same_key_in_two_mappings_is_not_a_repeat(
+    tmp_path: Path, name: str, text: str, map_labels: list[str] | None
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #739 too. It holds that a
+    key belongs to one mapping and not to the document: two entries each say ``id``,
+    and ``id`` sits at two nesting levels. It kills a scan over every key the document
+    holds."""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, text, map_labels)
+    assert checker.problems(tmp_path) == []
+
+
+def test_a_key_a_merge_brings_in_that_the_mapping_rewrites_is_not_a_repeat(
+    tmp_path: Path,
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #739 too. It holds that a
+    merged pair is not one of the mapping's own: the entry merges ``id: other`` and
+    gives ``id: demo`` of its own, which is an override and not a repeat. It kills a
+    scan placed after the merge, which reads both."""
+    text = """\
+owner: Stephen
+review: every six months
+next_review: '2027-06-04'
+base: &b
+  id: other
+  group: demo
+  name: Demo
+  summary: One block.
+  roots:
+    - src/demo/
+  code:
+    - src/demo/demo.py
+  docs:
+    - docs/internal/invariants.md
+  adrs:
+    - docs/adr/0001-demo.md
+entries:
+  - <<: *b
+    id: demo
+"""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, text)
+    assert checker.problems(tmp_path) == []
+
+
+def test_a_merge_source_nested_deeper_than_its_target_is_scanned_once(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #739 too. It holds that the
+    scan runs once per mapping, at its first visit. The source ``s`` merges ``k: 1`` and
+    gives ``k: 2`` of its own. The entry that merges ``s`` sits above it in the document,
+    so ``s`` is flattened for the entry before it is constructed on its own. It kills a
+    scan that runs at every flatten, which reads ``s`` the second time with the merged
+    pair in it."""
+    text = """\
+owner: Stephen
+review: every six months
+next_review: '2027-06-04'
+t: &t {k: 1}
+a:
+  x:
+    y:
+      s: &s
+        <<: *t
+        k: 2
+entries:
+  - <<: *s
+    id: demo
+    group: demo
+    name: Demo
+    summary: One block.
+    roots:
+      - src/demo/
+    code:
+      - src/demo/demo.py
+    docs:
+      - docs/internal/invariants.md
+    adrs:
+      - docs/adr/0001-demo.md
+"""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, text)
+    assert checker.problems(tmp_path) == []
+
+
+def test_two_merge_keys_in_one_mapping_are_not_a_repeat(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #739 too. It holds that
+    ``<<`` is a merge key and not a key of the mapping: the entry merges two mappings,
+    each by its own ``<<``. It kills a scan that builds every key node, under which the
+    entry gives ``'<<'`` twice."""
+    text = """\
+owner: Stephen
+review: every six months
+next_review: '2027-06-04'
+identity: &identity
+  id: demo
+  group: demo
+text: &text
+  name: Demo
+  summary: One block.
+entries:
+  - <<: *identity
+    <<: *text
+    roots:
+      - src/demo/
+    code:
+      - src/demo/demo.py
+    docs:
+      - docs/internal/invariants.md
+    adrs:
+      - docs/adr/0001-demo.md
+"""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, text)
+    assert checker.problems(tmp_path) == []
+
+
+def test_two_keys_that_differ_in_case_are_not_a_repeat(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #739 too. It holds that
+    ``id`` and ``ID`` are two keys. It kills a comparison that folds the case of a key
+    or changes the key in any other way before it compares."""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, RAW_METADATA + _raw_entry("    ID: other\n"))
+    assert checker.problems(tmp_path) == []
+
+
+def test_the_value_key_given_once_is_not_a_repeat(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #739 too. It holds that
+    ``=`` is a key the loader accepts and takes as the text ``'='``. The base class
+    re-tags it as a string before the scan builds it. It kills a scan placed before
+    that, where the key's own tag names no constructor and the loader refuses it."""
+    text = "= : a\n" + RAW_METADATA + _raw_entry()
+    assert yaml.safe_load(text)["="] == "a"
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, text)
+    assert checker.problems(tmp_path) == []
+
+
+#: A demo catalogue whose entry carries text that reads like a second ``id``, where
+#: ``@@LOOK_ALIKE@@`` stands for that text.
+CATALOGUE_WITH_A_LOOK_ALIKE = """\
+owner: Stephen
+review: every six months
+next_review: '2027-06-04'
+entries:
+  - id: demo
+    group: demo
+    name: Demo
+@@LOOK_ALIKE@@
+    roots:
+      - src/demo/
+    code:
+      - src/demo/demo.py
+    docs:
+      - docs/internal/invariants.md
+    adrs:
+      - docs/adr/0001-demo.md
+"""
+
+LOOK_ALIKES = [
+    ("block-scalar", "    summary: |\n      id: other"),
+    ("comment", "    summary: One block.\n    # id: other"),
+]
+
+
+@pytest.mark.parametrize(("name", "look_alike"), LOOK_ALIKES, ids=[row[0] for row in LOOK_ALIKES])
+def test_text_that_reads_like_a_repeated_key_is_not_a_key(
+    tmp_path: Path, name: str, look_alike: str
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #739 too. It holds that
+    only keys count: a block scalar's text, and a comment, each hold the line that says
+    ``id: other``, inside the entry whose ``id`` is ``demo``. The arm proves its input
+    by reading the entry back through the loader: eight keys, ``id`` once. It kills a
+    pre-scan of the raw text."""
+    text = CATALOGUE_WITH_A_LOOK_ALIKE.replace("@@LOOK_ALIKE@@", look_alike)
+    assert list(yaml.safe_load(text)["entries"][0]) == [
+        "id",
+        "group",
+        "name",
+        "summary",
+        "roots",
+        "code",
+        "docs",
+        "adrs",
+    ]
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, text)
+    assert checker.problems(tmp_path) == []
+
+
+def test_a_key_the_loader_cannot_hash_keeps_the_loader_s_own_refusal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #739 too. It holds that a
+    sequence used as a key ends in the loader's own line, ``found unhashable key``, at
+    both load sites, and not in a traceback. The scan looks each key up in a ``dict``,
+    which raises for a key it cannot hash, so it leaves that key to the loader. It kills
+    a scan that refuses on any error a key raises."""
+    path = _write_raw_catalogue(tmp_path, "? [a, b]\n: c\n" + RAW_METADATA + _raw_entry())
+    with path.open("r", encoding="utf-8") as handle, pytest.raises(yaml.YAMLError) as plain:
+        yaml.safe_load(handle)
+    _entries, found = checker.load_entries(path)
+    assert found == [f"{checker.CATALOGUE_RELPATH}: not valid YAML: {plain.value}"], found
+    lines = _refusals(tmp_path, capsys)
+    assert len(lines) == 1, lines
+    assert lines[0].startswith(
+        f"{checker.CATALOGUE_RELPATH}: not readable YAML: while constructing a mapping"
+    ), lines[0]
+    assert "found unhashable key" in lines[0], lines[0]
