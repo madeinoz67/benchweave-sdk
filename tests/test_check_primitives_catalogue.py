@@ -27,6 +27,9 @@ Arms:
 * the catalogue states its owner and review cadence;
 * the pull request template and both agent instruction files link the catalogue
   (AC-4, BP-0152 rule 5);
+* the drift-and-obligations record links the catalogue too — the one of the four
+  link surfaces the single-file collapse repointed that had no pin (issue #732,
+  BP-0152 rule 5);
 * the typing gate still covers the checker, pinned as the whole expected list of
   ``[tool.mypy] files`` — so a value that narrows to a string or drops a path
   reddens this test instead of quietly shrinking the gate's reach.
@@ -311,6 +314,13 @@ def test_the_agent_instruction_files_link_the_catalogue() -> None:
     for name in ("CLAUDE.md", "AGENTS.md"):
         text = (REPO / name).read_text(encoding="utf-8")
         assert "docs/internal/primitives-catalogue.yaml" in text, name
+
+
+def test_the_drift_and_obligations_file_links_the_catalogue() -> None:
+    text = (REPO / "docs" / "internal" / "drift-and-obligations.md").read_text(encoding="utf-8")
+    assert "docs/internal/primitives-catalogue.yaml" in text, (
+        "docs/internal/drift-and-obligations.md must link the catalogue"
+    )
 
 
 def test_the_mypy_gate_covers_the_checker() -> None:
