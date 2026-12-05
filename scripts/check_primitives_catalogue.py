@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Fail when the primitives catalogue is stale or names a path that is gone.
 
-BP-0152 rule 6: the primitives catalogue is checked in CI. The catalogue is a
-directory of YAML files, ``docs/internal/primitives-catalogue/``: one entry per
-file, each in the shape BP-0152's example gives, plus ``catalogue.yaml`` for the
-owner, the review cadence, the cited practices and the known limitations.
+BP-0152 rule 6: the primitives catalogue is checked in CI. The catalogue is one
+YAML file, ``docs/internal/primitives-catalogue.yaml``: a mapping with the
+owner, the review cadence, the cited practices and the known limitations, plus
+an ``entries`` list holding one record per building block, each in the shape
+BP-0152's example gives.
 
 This script asserts that:
 
-* ``catalogue.yaml`` exists and states an owner, a review cadence and a next
+* the catalogue file exists and states an owner, a review cadence and a next
   review date;
 * every entry has the eight fields (``id``, ``group``, ``name``, ``summary``,
   ``roots``, ``code``, ``docs``, ``adrs``), all non-empty, and no two entries
@@ -55,11 +56,11 @@ from typing import Any, NamedTuple
 
 import yaml
 
-#: The catalogue directory, relative to the repository root.
-CATALOGUE_DIR_RELPATH = Path("docs/internal/primitives-catalogue")
+#: The catalogue file, relative to the repository root.
+CATALOGUE_RELPATH = Path("docs/internal/primitives-catalogue.yaml")
 
-#: The metadata file that is not an entry.
-METADATA_FILENAME = "catalogue.yaml"
+#: The key that holds the entries.
+ENTRIES_KEY = "entries"
 
 #: The repository map the block inventory is derived from (BP-0152 rule 8).
 MAP_RELPATH = Path("CLAUDE.md")
@@ -108,20 +109,20 @@ def _missing(value: Any) -> bool:
     return False
 
 
-def _parse_entry(filename: str, record: Any) -> tuple[Entry | None, list[str]]:
-    """``(entry, problems)`` for one YAML record read from ``filename``."""
+def _parse_entry(location: str, record: Any) -> tuple[Entry | None, list[str]]:
+    """``(entry, problems)`` for one YAML record read from ``location``."""
     if not isinstance(record, dict):
-        return None, [f"{filename}: an entry is not a mapping."]
+        return None, [f"{location}: an entry is not a mapping."]
     problems: list[str] = []
     for field in REQUIRED_FIELDS:
         if _missing(record.get(field)):
-            problems.append(f"{filename}: missing or empty '{field}'.")
+            problems.append(f"{location}: missing or empty '{field}'.")
     for field in LIBRARY_FIELDS:
         value = record.get(field)
         if value is not None and not (
             isinstance(value, list) and all(isinstance(item, str) for item in value)
         ):
-            problems.append(f"{filename}: '{field}' must be a list of paths.")
+            problems.append(f"{location}: '{field}' must be a list of paths.")
     if problems:
         return None, problems
     return (
@@ -139,44 +140,42 @@ def _parse_entry(filename: str, record: Any) -> tuple[Entry | None, list[str]]:
     )
 
 
-def load_entries(directory: Path) -> tuple[tuple[Entry, ...], list[str]]:
-    """Every entry in ``directory``, in filename order, with the parse problems.
-
-    An entry file holds one mapping. A list of mappings is accepted too, so a
-    file may group entries without changing the entry shape.
-    """
+def _entries_from_document(document: Any) -> tuple[tuple[Entry, ...], list[str]]:
+    """Every entry under ``entries`` in ``document``, with the parse problems."""
+    if not isinstance(document, dict):
+        return (), [f"{CATALOGUE_RELPATH}: not a mapping."]
+    records = document.get(ENTRIES_KEY)
+    if not isinstance(records, list):
+        return (), [f"{CATALOGUE_RELPATH}: '{ENTRIES_KEY}' must be a list of entries."]
+    if not records:
+        return (), [f"{CATALOGUE_RELPATH} lists no entries."]
     entries: list[Entry] = []
     problems: list[str] = []
-    for path in sorted(directory.glob("*.yaml")):
-        if path.name == METADATA_FILENAME:
-            continue
-        try:
-            document = _load_yaml(path)
-        except yaml.YAMLError as exc:
-            problems.append(f"{path.name}: not valid YAML: {exc}")
-            continue
-        records = document if isinstance(document, list) else [document]
-        for record in records:
-            entry, entry_problems = _parse_entry(path.name, record)
-            problems.extend(entry_problems)
-            if entry is not None:
-                entries.append(entry)
+    for index, record in enumerate(records):
+        entry, entry_problems = _parse_entry(f"{ENTRIES_KEY}[{index}]", record)
+        problems.extend(entry_problems)
+        if entry is not None:
+            entries.append(entry)
     return tuple(entries), problems
 
 
-def _metadata_problems(directory: Path) -> list[str]:
-    """Every problem with ``catalogue.yaml`` under ``directory``."""
-    path = directory / METADATA_FILENAME
-    if not path.is_file():
-        return [f"{METADATA_FILENAME}: missing from {CATALOGUE_DIR_RELPATH}."]
+def load_entries(path: Path) -> tuple[tuple[Entry, ...], list[str]]:
+    """Every entry in the catalogue file at ``path``, with the parse problems."""
     try:
         document = _load_yaml(path)
+    except OSError as exc:
+        return (), [f"{CATALOGUE_RELPATH}: cannot read: {exc}"]
     except yaml.YAMLError as exc:
-        return [f"{METADATA_FILENAME}: not valid YAML: {exc}"]
+        return (), [f"{CATALOGUE_RELPATH}: not valid YAML: {exc}"]
+    return _entries_from_document(document)
+
+
+def _metadata_problems(document: Any) -> list[str]:
+    """Every problem with the catalogue metadata in ``document``."""
     if not isinstance(document, dict):
-        return [f"{METADATA_FILENAME}: not a mapping."]
+        return [f"{CATALOGUE_RELPATH}: not a mapping."]
     return [
-        f"{METADATA_FILENAME}: missing or empty '{field}'."
+        f"{CATALOGUE_RELPATH}: missing or empty '{field}'."
         for field in REQUIRED_METADATA
         if _missing(document.get(field))
     ]
@@ -260,28 +259,34 @@ def _escapes_root(path: str) -> bool:
 
 def check(root: Path) -> tuple[list[str], int, int]:
     """``(problems, entry count, listed-path count)`` for the catalogue under root."""
-    directory = root / CATALOGUE_DIR_RELPATH
-    if not directory.is_dir():
-        return ([f"cannot read {CATALOGUE_DIR_RELPATH}: directory missing"], 0, 0)
-    entries, problems = load_entries(directory)
-    problems.extend(_metadata_problems(directory))
-    if not entries:
-        problems.append(f"{CATALOGUE_DIR_RELPATH} lists no entries.")
+    path = root / CATALOGUE_RELPATH
+    if not path.is_file():
+        return ([f"cannot read {CATALOGUE_RELPATH}: file missing"], 0, 0)
+    try:
+        document = _load_yaml(path)
+    except (OSError, yaml.YAMLError) as exc:
+        return ([f"{CATALOGUE_RELPATH}: not readable YAML: {exc}"], 0, 0)
+    if not isinstance(document, dict):
+        return ([f"{CATALOGUE_RELPATH}: not a mapping."], 0, 0)
+    entries, problems = _entries_from_document(document)
+    problems.extend(_metadata_problems(document))
     identifiers = [entry.identifier for entry in entries]
     for duplicate in sorted({name for name in identifiers if identifiers.count(name) > 1}):
         problems.append(f"duplicate entry id '{duplicate}'.")
     problems.extend(_inventory_problems(root, identifiers))
     listed = _listed_paths(entries)
-    for path in listed:
-        if _escapes_root(path):
-            problems.append(f"path '{path}' escapes the repository root.")
-        elif not (root / path).exists():
-            problems.append(f"missing path '{path}' (listed by {_join(listed[path])}).")
+    for listed_path in listed:
+        if _escapes_root(listed_path):
+            problems.append(f"path '{listed_path}' escapes the repository root.")
+        elif not (root / listed_path).exists():
+            problems.append(
+                f"missing path '{listed_path}' (listed by {_join(listed[listed_path])})."
+            )
     for entry in entries:
-        for path in entry.roots:
-            if not (root / path).is_dir():
+        for listed_path in entry.roots:
+            if not (root / listed_path).is_dir():
                 problems.append(
-                    f"root '{path}' is not a directory (listed by `{entry.identifier}`)."
+                    f"root '{listed_path}' is not a directory (listed by `{entry.identifier}`)."
                 )
     return (problems, len(entries), len(listed))
 

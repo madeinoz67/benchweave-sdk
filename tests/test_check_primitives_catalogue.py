@@ -1,7 +1,7 @@
 """BP-0152 rule 6 — the primitives catalogue is checked, not trusted.
 
 ``scripts/check_primitives_catalogue.py`` is the mechanism: it reads the YAML
-catalogue under ``docs/internal/primitives-catalogue/`` and reports every
+catalogue at ``docs/internal/primitives-catalogue.yaml`` and reports every
 problem — a missing field, a duplicate id, an absent metadata key, a root that
 is not a directory, an entry set that disagrees with CLAUDE.md's Architecture
 map, or a listed path that is missing from the tree, naming the path.
@@ -20,10 +20,11 @@ Arms:
 * a listed path that escapes the repository root is refused, so the existence
   assertion stays relative to the root;
 * an entry missing a required field, and two entries sharing an id, are refused;
+* an ``entries`` key that is not a list is refused;
 * a root that is not a directory is refused (BP-0152 rule 2);
 * the entry set is held to CLAUDE.md's Architecture map in both directions
   (BP-0152 rule 8's code-host-derived inventory);
-* the metadata file states its owner and review cadence;
+* the catalogue states its owner and review cadence;
 * the pull request template and both agent instruction files link the catalogue
   (AC-4, BP-0152 rule 5).
 
@@ -47,8 +48,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "check_primitives_catalogue.py"
-CATALOGUE_DIR = REPO / "docs" / "internal" / "primitives-catalogue"
-METADATA = CATALOGUE_DIR / "catalogue.yaml"
+CATALOGUE = REPO / "docs" / "internal" / "primitives-catalogue.yaml"
 
 #: The blocks the Architecture map lists (CLAUDE.md § Architecture map).
 BLOCKS = ("cli", "scaffold", "conformance", "standards-sync", "preview", "packaging")
@@ -102,20 +102,15 @@ def _write_catalogue(
     metadata: dict[str, Any] | None = None,
     map_labels: list[str] | None = None,
 ) -> Path:
-    """Write a catalogue directory and its CLAUDE.md map under ``root``."""
-    directory = root / "docs" / "internal" / "primitives-catalogue"
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "catalogue.yaml").write_text(
-        yaml.safe_dump(metadata if metadata is not None else _metadata()),
-        encoding="utf-8",
-    )
-    for filename, record in entries.items():
-        (directory / f"{filename}.yaml").write_text(
-            yaml.safe_dump(record), encoding="utf-8"
-        )
+    """Write a single-file catalogue and its CLAUDE.md map under ``root``."""
+    path = root / "docs" / "internal" / "primitives-catalogue.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document: dict[str, Any] = dict(metadata if metadata is not None else _metadata())
+    document["entries"] = list(entries.values())
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
     labels = map_labels if map_labels is not None else [r["name"] for r in entries.values()]
     _write_map(root, labels)
-    return directory
+    return path
 
 
 def _touch(root: Path, *paths: str) -> None:
@@ -134,14 +129,13 @@ def _mirror_catalogue_tree(root: Path) -> list[str]:
     Returns the listed paths that are files in the real tree — the victims a
     test renames or deletes to prove the check names them.
     """
-    directory = root / "docs" / "internal" / "primitives-catalogue"
-    directory.mkdir(parents=True, exist_ok=True)
-    for path in CATALOGUE_DIR.glob("*.yaml"):
-        (directory / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    path = root / "docs" / "internal" / "primitives-catalogue.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(CATALOGUE.read_text(encoding="utf-8"), encoding="utf-8")
     (root / "CLAUDE.md").write_text(
         (REPO / "CLAUDE.md").read_text(encoding="utf-8"), encoding="utf-8"
     )
-    entries, problems = checker.load_entries(CATALOGUE_DIR)
+    entries, problems = checker.load_entries(CATALOGUE)
     assert not problems, problems
     files: list[str] = []
     for entry in entries:
@@ -158,7 +152,7 @@ def _mirror_catalogue_tree(root: Path) -> list[str]:
 
 
 def test_the_shipped_catalogue_is_one_entry_per_block_with_eight_fields() -> None:
-    entries, problems = checker.load_entries(CATALOGUE_DIR)
+    entries, problems = checker.load_entries(CATALOGUE)
     assert not problems
     assert sorted(entry.identifier for entry in entries) == sorted(BLOCKS)
     for entry in entries:
@@ -217,6 +211,19 @@ def test_a_catalogue_with_no_entries_is_refused(tmp_path: Path) -> None:
     assert any("no entries" in problem for problem in found)
 
 
+def test_a_catalogue_whose_entries_key_is_not_a_list_is_refused(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "docs" / "internal" / "primitives-catalogue.yaml"
+    path.parent.mkdir(parents=True)
+    document: dict[str, Any] = dict(_metadata())
+    document["entries"] = {"demo": _entry()}
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    _write_map(tmp_path, ["Demo"])
+    found = checker.problems(tmp_path)
+    assert any("'entries' must be a list" in problem for problem in found)
+
+
 def test_a_listed_path_that_escapes_the_root_is_refused(tmp_path: Path) -> None:
     _write_catalogue(tmp_path, {"demo": _entry(code=["/etc/passwd", "../up.py"])})
     found = checker.problems(tmp_path)
@@ -270,7 +277,7 @@ def test_a_map_row_with_no_entry_is_refused(tmp_path: Path) -> None:
 
 
 def test_the_catalogue_states_its_owner_and_review_interval() -> None:
-    document = yaml.safe_load(METADATA.read_text(encoding="utf-8"))
+    document = yaml.safe_load(CATALOGUE.read_text(encoding="utf-8"))
     assert document["owner"] == "Stephen"
     assert document["review"] == "every six months"
     assert str(document["next_review"]) == "2027-06-04"
@@ -278,10 +285,10 @@ def test_the_catalogue_states_its_owner_and_review_interval() -> None:
 
 def test_the_pull_request_template_links_the_catalogue() -> None:
     text = (REPO / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
-    assert "docs/internal/primitives-catalogue/" in text
+    assert "docs/internal/primitives-catalogue.yaml" in text
 
 
 def test_the_agent_instruction_files_link_the_catalogue() -> None:
     for name in ("CLAUDE.md", "AGENTS.md"):
         text = (REPO / name).read_text(encoding="utf-8")
-        assert "docs/internal/primitives-catalogue/" in text, name
+        assert "docs/internal/primitives-catalogue.yaml" in text, name

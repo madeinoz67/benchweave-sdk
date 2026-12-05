@@ -45,7 +45,7 @@ Before finishing an arc: both repositories' gates green, SDK pushed, pointer com
 
 ## How we work
 
-Read `docs/internal/primitives-catalogue/` before you add or change a building block:
+Read `docs/internal/primitives-catalogue.yaml` before you add or change a building block:
 reuse an existing primitive rather than adding a second one that does the same job, and
 grade the change as composes, extends or adds against the entry it touches (BP-0152).
 
