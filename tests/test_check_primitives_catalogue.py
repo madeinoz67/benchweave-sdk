@@ -38,14 +38,18 @@ Arms:
   interpreter's recursion limit) is named at both load sites — the run
   ``main`` makes and ``load_entries`` — instead of ending as a traceback, and
   so are a ``CLAUDE.md`` that is not UTF-8 and a listed path the filesystem
-  will not examine (AC-2 of #733).
+  will not examine (AC-2 of #733);
+* the advisory ``primitives-catalogue`` job still installs PyYAML by version
+  pin, and the comment beside it carries that pin's explicit accept and names
+  the hash route for when a ruleset requires the job (AC-3 of #733).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
 still the current one — ``.claude/deep-review/`` carries no supersession marker,
 so the check proves each listed record's path exists and nothing more. The
-workflow file itself is not parsed here; a broken workflow shows as a missing
-status on the pull request, not as a red test. The typing-gate pin holds the
+workflow file's commands are not run here — one arm reads the advisory job's
+install line and its comment, nothing more — so a broken workflow shows as a
+missing status on the pull request, not as a red test. The typing-gate pin holds the
 gate's reach fixed rather than extending it: a file legitimately joining
 ``[tool.mypy] files`` must move the pin in the same change, which is the pin's
 purpose and not a gap it leaves open.
@@ -532,3 +536,18 @@ def test_an_absent_claude_md_still_lets_the_inventory_arm_abstain(tmp_path: Path
     _mirror(tmp_path)
     (tmp_path / "CLAUDE.md").unlink()
     assert checker.problems(tmp_path) == []
+
+
+def test_the_advisory_job_accepts_its_version_pin_and_names_the_hash_route() -> None:
+    """The install line is the same before and after #733; the comment is the
+    red. The pin and its accept travel together: a job that moves to the hash
+    route moves this arm with it."""
+    text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    steps = yaml.safe_load(text)["jobs"]["primitives-catalogue"]["steps"]
+    assert [step["run"] for step in steps if "pip install" in step.get("run", "")] == [
+        "python3 -m pip install --quiet 'pyyaml==6.0.3'"
+    ]
+    comment = re.search(r"^  primitives-catalogue:\n((?:    #[^\n]*\n)+)", text, re.MULTILINE)
+    assert comment is not None, "the job has no comment under its header"
+    for expected in ("--require-hashes -r", "uv.lock", "accept"):
+        assert expected in comment[1], expected
