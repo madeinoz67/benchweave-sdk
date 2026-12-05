@@ -27,13 +27,20 @@ This script asserts that:
   is the source of truth for the block inventory, so a subsystem added to the
   map without an entry, or an entry with no map row, reddens.
 
-Refusals print one ``primitives_catalogue:`` line per problem and exit 1. An
-input the checker cannot examine is refused the same way instead of ending the
-run as a traceback: a catalogue that is not UTF-8 or is nested past the
-loader's recursion limit, a ``CLAUDE.md`` that is not UTF-8, and a listed path
-the filesystem will not answer for, such as a component longer than it accepts.
-The run stops at the first such path. A catalogue whose entries are well formed
-and whose listed paths all exist prints one summary line and exits 0.
+Refusals print one ``primitives_catalogue:`` line per problem and exit 1, and
+each is one physical line. A catalogue value can hold a line break or a
+character that cannot print. Both are written as an escape at the one place a
+line is printed, so no value can start a log line, and on a GitHub Actions
+runner none can start a workflow command.
+
+An input the checker cannot examine is refused the same way instead of ending
+the run as a traceback: a root the filesystem will not answer for, such as one
+whose own path is too long or one under a directory the process may not
+search; a catalogue that is not UTF-8 or is nested past the loader's recursion
+limit; a ``CLAUDE.md`` that is not UTF-8; and a listed path the filesystem will
+not answer for, such as a component longer than it accepts. The run stops at
+the first such listed path. A catalogue whose entries are well formed and
+whose listed paths all exist prints one summary line and exits 0.
 
 The loader is PyYAML, pinned at the version the ``primitives-catalogue`` CI job
 installs. It replaced a stdlib-only Markdown-table reader when the catalogue
@@ -52,9 +59,12 @@ What this does not catch, stated so the claim does not outrun it:
 * the entry summaries, docs and decision records are authored, not generated.
   Rule 8's generation arm covers the block inventory only (below); a module
   added to a primitive's root is not discovered into an entry automatically.
-* a ``--root`` the filesystem will not answer for. The probe for the catalogue
-  file runs ahead of the handlers, so a root whose own path is too long for the
-  filesystem still ends the run as a traceback. The CI job passes no ``--root``.
+* why a root or a listed path the filesystem will not answer for was refused,
+  on Python 3.14 and later. There a ``Path`` probe answers False instead of
+  raising, so the root is named as a missing catalogue file and the path as a
+  missing path, one line for each path under such a directory, and the run does
+  not stop at it. Python 3.13 prints the filesystem's reason. The CI job passes
+  no ``--root``.
 """
 
 from __future__ import annotations
@@ -316,7 +326,11 @@ def _escapes_root(path: str) -> bool:
 def check(root: Path) -> tuple[list[str], int, int]:
     """``(problems, entry count, listed-path count)`` for the catalogue under root."""
     path = root / CATALOGUE_RELPATH
-    if not path.is_file():
+    try:
+        is_file = path.is_file()
+    except OSError as exc:
+        return ([f"cannot read {CATALOGUE_RELPATH}: {exc.strerror or exc}"], 0, 0)
+    if not is_file:
         return ([f"cannot read {CATALOGUE_RELPATH}: file missing"], 0, 0)
     try:
         document = _load_yaml(path)
@@ -372,6 +386,21 @@ def problems(root: Path) -> list[str]:
     return found
 
 
+def _one_line(text: str) -> str:
+    """``text`` with every character that cannot sit in a log line written as an escape.
+
+    A problem line interpolates catalogue values, and a value can hold a line
+    break or a control character. Printed raw, the value could start a log line,
+    and on a GitHub Actions runner a line that starts with ``::`` is a workflow
+    command. ``str.isprintable()`` decides what cannot sit in a line: it rejects
+    the controls, the Unicode line separators and the format characters.
+    """
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -389,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root if args.root is not None else Path(__file__).resolve().parents[1]
     found, entries, paths = check(root)
     for problem in found:
-        print(f"primitives_catalogue: {problem}", file=sys.stderr)
+        print(f"primitives_catalogue: {_one_line(problem)}", file=sys.stderr)
     if found:
         return 1
     print(f"primitives_catalogue: {entries} entries, {paths} paths, all present.")

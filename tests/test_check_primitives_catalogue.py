@@ -44,7 +44,16 @@ Arms:
   will not examine (AC-2 of #733);
 * the advisory ``primitives-catalogue`` job still installs PyYAML by version
   pin, and the comment beside it carries that pin's explicit accept and names
-  the hash route for when a ruleset requires the job (AC-3 of #733).
+  the hash route for when a ruleset requires the job (AC-3 of #733);
+* a root the filesystem will not examine — one whose own path is too long, or
+  one under a directory the process may not search — is named at the probe for
+  the catalogue file, which ran ahead of every handler (AC-1 of tracker
+  benchweave#736);
+* every problem line is one printable line. A catalogue value holding a line
+  break — in an entry id, a listed path or the identifier list beside one —
+  cannot start a log line or a workflow command, an unprintable character is
+  written as an escape, and a refusal whose own text from the loader spans
+  lines prints as one (AC-3 of tracker benchweave#736).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -55,12 +64,16 @@ install line and its comment, nothing more — so a broken workflow shows as a
 missing status on the pull request, not as a red test. The typing-gate pin holds the
 gate's reach fixed rather than extending it: a file legitimately joining
 ``[tool.mypy] files`` must move the pin in the same change, which is the pin's
-purpose and not a gap it leaves open.
+purpose and not a gap it leaves open. Both #736 root arms are pins on Python 3.14
+and later, where the probe answers False and the run already ended in a line, and
+the unsearchable-root arm skips where POSIX mode bits do not hold: run as root, and
+on Windows.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import tomllib
 from collections.abc import Callable
@@ -561,3 +574,356 @@ def test_the_advisory_job_accepts_its_version_pin_and_names_the_hash_route() -> 
     assert comment is not None, "the job has no comment under its header"
     for expected in ("--require-hashes -r", "uv.lock", "accept"):
         assert expected in comment[1], expected
+
+
+# --- Tracker benchweave#736: the residuals of #733. They append after the #733
+# arms, for the same reason those append after the typing-gate pin.
+
+#: A path component longer than a filesystem accepts. APFS and ext4 take 255 bytes.
+TOO_LONG_COMPONENT = "a" * 300
+
+
+def test_a_root_with_a_component_too_long_for_the_filesystem_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A red arm on Python 3.13, and a pin on Python 3.14 and later.
+
+    On 3.13 ``Path.is_file()`` raises for an errno outside the four it ignores,
+    and the probe for the catalogue file ran ahead of every handler, so ``check``
+    ended as a traceback. On 3.14 the probe answers False, so the run already
+    ended in the missing-file line. The arm asks ``_unreadable_line`` which of
+    the two lines this interpreter and platform give, and holds ``check`` to
+    that one exactly.
+    """
+    root = tmp_path / TOO_LONG_COMPONENT
+    found = checker.problems(root)
+    assert found == [_unreadable_line(root)], found
+    assert _named_by_main(root, capsys) == found
+
+
+def _unreadable_line(root: Path) -> str:
+    """The one line ``check`` must give for a root it cannot examine.
+
+    The probe for the catalogue file decides which line, so this asks that same
+    probe what it does here. Where it raises, the line carries the filesystem's
+    reason and none of the exception's own text, which names the catalogue's
+    absolute path. Where it answers False, the file is missing.
+    """
+    try:
+        (root / checker.CATALOGUE_RELPATH).is_file()
+    except OSError as exc:
+        return f"cannot read {checker.CATALOGUE_RELPATH}: {exc.strerror}"
+    return f"cannot read {checker.CATALOGUE_RELPATH}: file missing"
+
+
+def _may_still_search(directory: Path) -> bool:
+    """True when a listing of ``directory`` opens, whatever its mode says."""
+    try:
+        with os.scandir(directory):
+            return True
+    except PermissionError:
+        return False
+
+
+def test_a_root_under_a_directory_the_process_may_not_search_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The same probe reached through a second errno.
+
+    ``PermissionError`` is one class inside ``OSError``, so the arm holds the
+    handler to the class and not to one error. The input needs POSIX mode bits,
+    which root bypasses and Windows does not keep: where this process can still
+    search a mode-000 directory the arm cannot plant its input, and it skips.
+    Where it can, it is a red arm on Python 3.13 and a pin on 3.14 and later,
+    like the arm above.
+    """
+    locked = tmp_path / "locked"
+    root = locked / "tree"
+    _touch_demo_tree(root)
+    _write_catalogue(root, {"demo": _entry()})
+    locked.chmod(0o000)
+    try:
+        if _may_still_search(locked):
+            pytest.skip("this process may search a mode-000 directory")
+        found = checker.problems(root)
+        assert found == [_unreadable_line(root)], found
+        assert _named_by_main(root, capsys) == found
+    finally:
+        locked.chmod(0o700)
+
+
+#: Text that, at the start of a log line, a GitHub Actions runner reads as a
+#: workflow command: an error annotation, and a stop-commands token.
+ANNOTATION = "::error::title=forged,::forged annotation"
+STOP_COMMAND = "::stop-commands::ab12cd34"
+
+#: One character per YAML escape that reaches a catalogue value as a character a
+#: log line cannot hold. The id is the escape as a catalogue writes it.
+UNPRINTABLES = [
+    ("\\e", "\x1b"),
+    ("\\x7f", "\x7f"),
+    ("\\0", "\x00"),
+    ("\\L", "\N{LINE SEPARATOR}"),
+    ("\\P", "\N{PARAGRAPH SEPARATOR}"),
+    ("\\N", "\x85"),
+    ("\\u009b", "\N{CONTROL SEQUENCE INTRODUCER}"),
+    ("\\v", "\x0b"),
+    ("\\t", "\t"),
+    ("\\u0001", "\x01"),
+    ("\\u202e", "\N{RIGHT-TO-LEFT OVERRIDE}"),
+    ("\\u200b", "\N{ZERO WIDTH SPACE}"),
+]
+UNPRINTABLE_IDS = [escape for escape, _ in UNPRINTABLES]
+
+
+def _physical_lines(text: str) -> list[str]:
+    """The lines a log reader ends on LF, CRLF or CR.
+
+    ``str.splitlines()`` also ends a line on characters a reader does not, and a
+    split on LF alone cannot see that a bare CR forges a line for a CR reader.
+    """
+    lines = re.split(r"\r\n|\r|\n", text)
+    return lines[:-1] if lines[-1] == "" else lines
+
+
+def _refusals(root: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """The problem lines ``main`` prints for the tree at ``root``, prefix removed.
+
+    The output is held to the log contract first: nothing on stdout, no line of
+    either stream starting a workflow command, and no character that cannot
+    print in any line. Then one line for every problem the checker found.
+    """
+    code = checker.main(["--root", str(root)])
+    captured = capsys.readouterr()
+    assert (code, captured.out) == (1, ""), captured.err
+    lines = _physical_lines(captured.out) + _physical_lines(captured.err)
+    for line in lines:
+        assert not line.startswith(("::", "##[")), line
+        assert line.isprintable(), line
+    found = [line.removeprefix(PREFIX) for line in _physical_lines(captured.err)]
+    assert len(found) == len(checker.problems(root)), found
+    return found
+
+
+def _line_starting(found: list[str], prefix: str | tuple[str, ...]) -> str:
+    """The one problem line in ``found`` that starts with ``prefix``."""
+    matching = [line for line in found if line.startswith(prefix)]
+    assert len(matching) == 1, found
+    return matching[0]
+
+
+def test_an_entry_id_holding_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Holds the line ``catalogue entry '{identifier}' has no CLAUDE.md
+    Architecture map row.`` A red arm: at base its second line started with the
+    stop-commands token."""
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(
+        tmp_path, {"demo": _entry(id="alpha\n" + STOP_COMMAND)}, map_labels=["Other"]
+    )
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, "catalogue entry 'alpha")
+    assert line.endswith(f"{STOP_COMMAND}' has no CLAUDE.md Architecture map row."), line
+
+
+def test_a_duplicate_id_holding_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Holds the line ``duplicate entry id '{duplicate}'.`` A red arm."""
+    _touch_demo_tree(tmp_path)
+    ident = "demo\n" + STOP_COMMAND
+    _write_catalogue(
+        tmp_path,
+        {"one": _entry(id=ident), "two": _entry(id=ident)},
+        map_labels=["Demo", "Demo again"],
+    )
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, "duplicate entry id 'demo")
+    assert line.endswith(f"{STOP_COMMAND}'."), line
+
+
+@pytest.mark.parametrize("listed", ["/etc\n" + ANNOTATION, "../up.py\n" + ANNOTATION], ids=[
+    "absolute",
+    "dotdot",
+])
+def test_an_escaping_path_holding_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], listed: str
+) -> None:
+    """Holds the line ``path '{listed_path}' escapes the repository root.`` A red
+    arm, for an absolute path and for one that climbs out with ``..``."""
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(
+        tmp_path, {"demo": _entry(code=["src/demo/demo.py", listed])}, map_labels=["Demo"]
+    )
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, "path '")
+    assert line.endswith("' escapes the repository root."), line
+    assert ANNOTATION in line, line
+
+
+def test_a_path_the_filesystem_will_not_examine_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Holds the line ``cannot examine path '{listed_path}' (listed by ...): ...``.
+
+    On Python 3.13 the long component makes the probe raise, so the line is that
+    one. On 3.14 and later the probe answers False, so the line is the
+    missing-path one. Both carry the planted value, and at base both were forged
+    by it: a red arm on every interpreter.
+    """
+    _touch_demo_tree(tmp_path)
+    listed = "src/" + "a" * 150 + "\n" + ANNOTATION + "a" * 150
+    _write_catalogue(
+        tmp_path, {"demo": _entry(code=["src/demo/demo.py", listed])}, map_labels=["Demo"]
+    )
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, ("cannot examine path '", "missing path '"))
+    assert ANNOTATION in line, line
+
+
+@pytest.mark.parametrize("break_", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+def test_a_missing_path_holding_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], break_: str
+) -> None:
+    """Holds the line ``missing path '{listed_path}' (listed by ...).`` A red arm
+    for each way a value can end a line. The bare CR is the one a test that
+    splits on LF alone cannot see: it forges a line only for a reader that ends
+    a line on CR, which a GitHub Actions runner is."""
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(
+        tmp_path,
+        {"demo": _entry(code=["src/demo/demo.py", "gone" + break_ + ANNOTATION])},
+        map_labels=["Demo"],
+    )
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, "missing path 'gone")
+    assert line.endswith("' (listed by `demo`)."), line
+    assert ANNOTATION in line, line
+
+
+def test_an_identifier_list_holding_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Holds the identifier list ``_join`` builds for the lines that name who
+    lists a path. The path is plain; the break is in the ``id``. A red arm: the
+    first forged line at base is the inventory line for the same ``id``, because
+    a break in an ``id`` reaches both lines. The arm then holds this one too."""
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(
+        tmp_path,
+        {"demo": _entry(id="demo\n" + ANNOTATION, code=["src/demo/demo.py", "gone"])},
+        map_labels=["Demo"],
+    )
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, "missing path 'gone' (listed by `demo")
+    assert line.endswith("`)."), line
+    assert ANNOTATION in line, line
+
+
+def test_a_value_that_ends_in_a_line_break_is_still_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A value with nothing after its line break forges no command, and still
+    split one problem over two lines at base. The line is the missing-path one.
+    A red arm."""
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(
+        tmp_path,
+        {"demo": _entry(code=["src/demo/demo.py", "gone\n"])},
+        map_labels=["Demo"],
+    )
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, "missing path 'gone")
+    assert line.endswith("' (listed by `demo`)."), line
+    assert not line.startswith("missing path 'gone' (listed by"), line
+
+
+def test_a_root_path_holding_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Holds the line ``root '{listed_path}' is not a directory (listed by
+    `{entry.identifier}`).`` A red arm."""
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(
+        tmp_path, {"demo": _entry(roots=["src/demo.py\n" + ANNOTATION])}, map_labels=["Demo"]
+    )
+    _touch(tmp_path, "src/demo.py")
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, "root 'src/demo.py")
+    assert line.endswith("' is not a directory (listed by `demo`)."), line
+    assert ANNOTATION in line, line
+
+
+#: A demo catalogue whose missing path holds ``@@ESCAPE@@`` where a catalogue
+#: writes one YAML escape. The loader refuses a raw control byte, so an escape
+#: is how such a character reaches a value.
+CATALOGUE_WITH_AN_ESCAPE = """\
+owner: Stephen
+review: every six months
+next_review: '2027-06-04'
+entries:
+  - id: demo
+    group: demo
+    name: Demo
+    summary: One block.
+    roots:
+      - src/demo/
+    code:
+      - src/demo/demo.py
+      - "gone@@ESCAPE@@end"
+    docs:
+      - docs/internal/invariants.md
+    adrs:
+      - docs/adr/0001-demo.md
+"""
+
+
+@pytest.mark.parametrize(("escape", "char"), UNPRINTABLES, ids=UNPRINTABLE_IDS)
+def test_an_unprintable_character_in_a_value_cannot_reach_the_log_raw(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], escape: str, char: str
+) -> None:
+    """A red arm. At base the loader put every one of the twelve characters into
+    the value and the missing-path line printed it raw. The arm reads the file
+    back through the loader, so it proves its own input, and then holds the line
+    to ``str.isprintable()``. That rejects the Unicode line separators and the
+    format characters too, not only the C0 and C1 controls."""
+    _touch_demo_tree(tmp_path)
+    _write_map(tmp_path, ["Demo"])
+    path = tmp_path / "docs" / "internal" / "primitives-catalogue.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(CATALOGUE_WITH_AN_ESCAPE.replace("@@ESCAPE@@", escape), encoding="utf-8")
+    entries, _ = checker.load_entries(path)
+    assert entries[0].code_roots[1] == f"gone{char}end"
+    found = _refusals(tmp_path, capsys)
+    line = _line_starting(found, "missing path 'gone")
+    assert line.endswith("end' (listed by `demo`)."), line
+    assert not line.startswith("missing path 'goneend'"), line
+
+
+#: Two malformed catalogues. Each is one refusal whose text from the loader is
+#: itself more than one line: 2 and 3 physical lines at base.
+MALFORMED = [
+    (
+        "mapping-values",
+        "owner: Stephen\nreview: every six months\nnext_review: '2027-06-04'\n"
+        "entries:\n  - id: demo: oops\n",
+    ),
+    ("tab", "owner: Stephen\nreview: every six months\nnext_review: '2027-06-04'\n"
+     "entries:\n\t- id: demo\n"),
+]
+
+
+@pytest.mark.parametrize(("malformed", "text"), MALFORMED, ids=[name for name, _ in MALFORMED])
+def test_a_refusal_whose_own_text_spans_lines_prints_as_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], malformed: str, text: str
+) -> None:
+    """PyYAML joins an error's parts with line breaks, and quotes the catalogue's
+    absolute path in a mark on a line of its own. One refusal printed as 2 or 3
+    physical lines at base. A red arm: one refusal is one line."""
+    _write_catalogue(tmp_path, {"demo": _entry()})
+    path = tmp_path / "docs" / "internal" / "primitives-catalogue.yaml"
+    path.write_text(text, encoding="utf-8")
+    found = _refusals(tmp_path, capsys)
+    assert len(found) == 1, found
+    assert found[0].startswith(f"{checker.CATALOGUE_RELPATH}: not readable YAML: "), found[0]
