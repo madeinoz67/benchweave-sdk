@@ -109,6 +109,9 @@ dev = [
   "mypy>=1.11",
   "ruff>=0.6",
   "types-jsonschema>=4.26.0.20260518",
+  # The YAML catalogue checker rides the typing gate and imports PyYAML; the
+  # stubs stay dev-only, so the published wheel is unchanged.
+  "types-PyYAML>=6.0.12",
   # Dev-only so CI mypy resolves the optional signing imports; the published
   # wheel keeps cryptography optional via the `signing` extra (issue #223).
   "cryptography>=45",
@@ -142,8 +145,10 @@ strict = true
 # was the one typed surface CI never checked. Per-file, not the whole dir —
 # the older scripts predate strict typing and stay outside the gate. The PR
 # template checker joins it (BP-0153 rule 8): it gates every change, so it is
-# worth the same typing gate.
-files = ["src", "scripts/claim_lane.py", "scripts/check_pr_template.py"]
+# worth the same typing gate. The primitives-catalogue checker joins it
+# (BP-0152 rule 6): it gates every pull request, so it is worth the same
+# typing gate.
+files = ["src", "scripts/claim_lane.py", "scripts/check_pr_template.py", "scripts/check_primitives_catalogue.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

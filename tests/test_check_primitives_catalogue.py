@@ -26,19 +26,26 @@ Arms:
   (BP-0152 rule 8's code-host-derived inventory);
 * the catalogue states its owner and review cadence;
 * the pull request template and both agent instruction files link the catalogue
-  (AC-4, BP-0152 rule 5).
+  (AC-4, BP-0152 rule 5);
+* the typing gate still covers the checker, pinned as the whole expected list of
+  ``[tool.mypy] files`` — so a value that narrows to a string or drops a path
+  reddens this test instead of quietly shrinking the gate's reach.
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
 still the current one — ``.claude/deep-review/`` carries no supersession marker,
 so the check proves each listed record's path exists and nothing more. The
 workflow file itself is not parsed here; a broken workflow shows as a missing
-status on the pull request, not as a red test.
+status on the pull request, not as a red test. The typing-gate pin holds the
+gate's reach fixed rather than extending it: a file legitimately joining
+``[tool.mypy] files`` must move the pin in the same change, which is the pin's
+purpose and not a gap it leaves open.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import tomllib
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -52,6 +59,18 @@ CATALOGUE = REPO / "docs" / "internal" / "primitives-catalogue.yaml"
 
 #: The blocks the Architecture map lists (CLAUDE.md § Architecture map).
 BLOCKS = ("cli", "scaffold", "conformance", "standards-sync", "preview", "packaging")
+
+#: The paths the typing gate must reach — ``pyproject.toml`` ``[tool.mypy] files``.
+#: Pinned as the whole expected list, not as membership: a bare ``in`` also passes
+#: when the value narrows to a string (the test degrades to a substring test) or
+#: when a path is dropped, and both leave type errors in the dropped surface
+#: uncaught by CI. A path joining the gate moves this pin with it.
+MYPY_GATE_FILES = [
+    "src",
+    "scripts/claim_lane.py",
+    "scripts/check_pr_template.py",
+    "scripts/check_primitives_catalogue.py",
+]
 
 
 def _load_checker() -> ModuleType:
@@ -292,3 +311,11 @@ def test_the_agent_instruction_files_link_the_catalogue() -> None:
     for name in ("CLAUDE.md", "AGENTS.md"):
         text = (REPO / name).read_text(encoding="utf-8")
         assert "docs/internal/primitives-catalogue.yaml" in text, name
+
+
+def test_the_mypy_gate_covers_the_checker() -> None:
+    config = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    assert config["tool"]["mypy"]["files"] == MYPY_GATE_FILES, (
+        "the typing gate's reach changed: [tool.mypy] files must stay exactly "
+        f"{MYPY_GATE_FILES!r}, or this pin must move with it in the same change."
+    )
