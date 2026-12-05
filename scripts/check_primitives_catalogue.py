@@ -18,6 +18,9 @@ This script asserts that:
   ``group``, ``name`` and ``summary``, and the catalogue's ``owner``, ``review``
   and ``next_review``. A value YAML parsed as anything else — a number, a bool,
   an unquoted date, a mapping or a list — is refused by field name;
+* no mapping gives a key twice. An entry that says ``id`` again, in any spelling
+  the loader builds as one key, is refused at the load, and the line names the
+  key and the line of each occurrence;
 * every ``roots`` path is an existing DIRECTORY, and every ``code``, ``docs``
   or ``adrs`` path exists relative to the repository root. A listed path that is
   absolute or climbs out with ``..`` is refused, so the assertion stays relative
@@ -36,16 +39,22 @@ runner none can start a workflow command.
 An input the checker cannot examine is refused the same way instead of ending
 the run as a traceback: a root the filesystem will not answer for, such as one
 whose own path is too long or one under a directory the process may not
-search; a catalogue that is not UTF-8 or is nested past the loader's recursion
-limit; a ``CLAUDE.md`` that is not UTF-8; and a listed path the filesystem will
-not answer for, such as a component longer than it accepts. The run stops at
-the first such listed path. A catalogue whose entries are well formed and
-whose listed paths all exist prints one summary line and exits 0.
+search; a catalogue that is not valid YAML, gives one key twice in one mapping,
+is not UTF-8, or is nested past the loader's recursion limit; a ``CLAUDE.md``
+that is not UTF-8; and a listed path the filesystem will not answer for, such as
+a component longer than it accepts. The run stops at the first such listed path.
+A catalogue whose entries are well formed and whose listed paths all exist
+prints one summary line and exits 0.
 
 The loader is PyYAML, pinned at the version the ``primitives-catalogue`` CI job
 installs. It replaced a stdlib-only Markdown-table reader when the catalogue
 moved to YAML only, because the entry shape (groups, roots, docs and adrs per
-primitive) does not fit a four-column table.
+primitive) does not fit a four-column table. Its default keeps the later value
+of a key one mapping gives twice and drops the earlier one without a word, so an
+entry could say ``id`` again and its identity would be replaced with no refusal.
+``_UniqueKeyLoader`` refuses the key instead, in every mapping of the document
+and as the loader builds it: ``id`` and ``"id"`` are one key, and so are ``id``
+and ``id `` with a trailing space.
 
 What this does not catch, stated so the claim does not outrun it:
 
@@ -65,6 +74,13 @@ What this does not catch, stated so the claim does not outrun it:
   missing path, one line for each path under such a directory, and the run does
   not stop at it. Python 3.13 prints the filesystem's reason. The CI job passes
   no ``--root``.
+* a key that repeats across an ``!!omap`` or ``!!pairs`` value. The loader builds
+  each as a sequence of one-pair mappings, so no one mapping gives the key twice;
+* a key a merge brings in, which the mapping gives again or which a second
+  source gives too. The mapping takes its own. Of the sources, a list merge
+  keeps the earlier anchor's value and two merge keys in one mapping keep
+  the later key's: the merge's own rules, and not a repeat of one mapping's
+  pairs.
 """
 
 from __future__ import annotations
@@ -114,18 +130,84 @@ class Entry(NamedTuple):
         return self.roots + self.code_roots + self.docs + self.decision_records
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """A ``SafeLoader`` that refuses a key one mapping gives twice.
+
+    PyYAML builds each mapping as a ``dict``, so a key the mapping gives twice keeps
+    the later value and the earlier one is lost without a word. An entry could say
+    ``id`` again, and a reader would see one id where the checker approved another.
+
+    The keys are compared as the loader builds them, which is the comparison the
+    ``dict`` itself makes: ``id`` and ``"id"`` are one key, and so are ``id`` and
+    ``id `` with a trailing space. Every mapping the loader builds is scanned, one
+    the checker never reads and one that exists only as a merge value included:
+    ``flatten_mapping`` runs for each of them, and it is the only method that
+    reaches the second, which the loader flattens and never constructs.
+
+    The scan reads the pairs the mapping held before the base class put another
+    mapping's pairs in front of them. A merged pair that the mapping gives again is
+    an override and not a repeat. It runs once per mapping, at the mapping's first
+    visit: a merge source is flattened for the mapping that merges it before it is
+    constructed on its own, and by then its pairs hold the pairs it merged. ``<<``
+    is skipped, because it is the merge key and not a key of the mapping. The value
+    key ``=`` needs no case: the base class re-tags it as a string before the scan
+    builds it. A key the loader cannot hash raises from the lookup, and is left to
+    the loader's own refusal, ``found unhashable key``.
+    """
+
+    def __init__(self, stream: Any) -> None:
+        super().__init__(stream)
+        self._scanned: set[yaml.MappingNode] = set()
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        first_visit = node not in self._scanned
+        own = list(node.value) if first_visit else []
+        super().flatten_mapping(node)
+        if not first_visit:
+            return
+        self._scanned.add(node)
+        first_at: dict[Any, Any] = {}
+        for key_node, _value_node in own:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = self.construct_object(key_node)
+            try:
+                repeated = key in first_at
+            except TypeError:
+                continue
+            if repeated:
+                raise yaml.constructor.ConstructorError(
+                    None,
+                    None,
+                    f"found duplicate key {key!r} in a mapping (first given at line "
+                    f"{first_at[key].line + 1}, column {first_at[key].column + 1})",
+                    key_node.start_mark,
+                )
+            first_at[key] = key_node.start_mark
+
+
 def _load_yaml(path: Path) -> Any:
     """The parsed YAML at ``path``.
 
     Raises what the loader raises, and the callers name each: ``OSError``,
-    ``yaml.YAMLError``, ``RecursionError`` for a document nested past the
-    interpreter's limit, and ``UnicodeDecodeError`` for a file that is not
-    UTF-8. PyYAML wraps a decode error in a ``yaml.ReaderError`` only on its
+    ``yaml.YAMLError`` for a document the loader cannot build, a mapping that gives
+    a key twice included (``_UniqueKeyLoader``), ``RecursionError`` for a document
+    nested past the interpreter's limit, and ``UnicodeDecodeError`` for a file that
+    is not UTF-8. PyYAML wraps a decode error in a ``yaml.ReaderError`` only on its
     bytes path; the loader is handed a UTF-8 text handle, so a decode error
     surfaces bare.
+
+    The loader is driven as ``yaml.load`` drives one, through ``get_single_data``
+    and ``dispose``, and not through ``yaml.load`` itself. The gateway's copy of
+    this checker runs under a lint that reports a ``yaml.load`` whose loader is
+    neither ``SafeLoader`` nor ``CSafeLoader``; one form serves both copies.
     """
     with path.open("r", encoding="utf-8") as handle:
-        return yaml.safe_load(handle)
+        loader = _UniqueKeyLoader(handle)
+        try:
+            return loader.get_single_data()
+        finally:
+            loader.dispose()
 
 
 def _missing(value: Any) -> bool:
