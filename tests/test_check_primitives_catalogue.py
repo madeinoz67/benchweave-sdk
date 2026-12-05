@@ -44,7 +44,11 @@ Arms:
   will not examine (AC-2 of #733);
 * the advisory ``primitives-catalogue`` job still installs PyYAML by version
   pin, and the comment beside it carries that pin's explicit accept and names
-  the hash route for when a ruleset requires the job (AC-3 of #733).
+  the hash route for when a ruleset requires the job (AC-3 of #733);
+* a root the filesystem will not examine — one whose own path is too long, or
+  one under a directory the process may not search — is named at the probe for
+  the catalogue file, which ran ahead of every handler (AC-1 of tracker
+  benchweave#736).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -55,12 +59,16 @@ install line and its comment, nothing more — so a broken workflow shows as a
 missing status on the pull request, not as a red test. The typing-gate pin holds the
 gate's reach fixed rather than extending it: a file legitimately joining
 ``[tool.mypy] files`` must move the pin in the same change, which is the pin's
-purpose and not a gap it leaves open.
+purpose and not a gap it leaves open. Both #736 root arms are pins on Python 3.14
+and later, where the probe answers False and the run already ended in a line, and
+the unsearchable-root arm skips where POSIX mode bits do not hold: run as root, and
+on Windows.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import tomllib
 from collections.abc import Callable
@@ -561,3 +569,79 @@ def test_the_advisory_job_accepts_its_version_pin_and_names_the_hash_route() -> 
     assert comment is not None, "the job has no comment under its header"
     for expected in ("--require-hashes -r", "uv.lock", "accept"):
         assert expected in comment[1], expected
+
+
+# --- Tracker benchweave#736: the residuals of #733. They append after the #733
+# arms, for the same reason those append after the typing-gate pin.
+
+#: A path component longer than a filesystem accepts. APFS and ext4 take 255 bytes.
+TOO_LONG_COMPONENT = "a" * 300
+
+
+def test_a_root_with_a_component_too_long_for_the_filesystem_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A red arm on Python 3.13, and a pin on Python 3.14 and later.
+
+    On 3.13 ``Path.is_file()`` raises for an errno outside the four it ignores,
+    and the probe for the catalogue file ran ahead of every handler, so ``check``
+    ended as a traceback. On 3.14 the probe answers False, so the run already
+    ended in the missing-file line. The arm asks ``_unreadable_line`` which of
+    the two lines this interpreter and platform give, and holds ``check`` to
+    that one exactly.
+    """
+    root = tmp_path / TOO_LONG_COMPONENT
+    found = checker.problems(root)
+    assert found == [_unreadable_line(root)], found
+    assert _named_by_main(root, capsys) == found
+
+
+def _unreadable_line(root: Path) -> str:
+    """The one line ``check`` must give for a root it cannot examine.
+
+    The probe for the catalogue file decides which line, so this asks that same
+    probe what it does here. Where it raises, the line carries the filesystem's
+    reason and none of the exception's own text, which names the catalogue's
+    absolute path. Where it answers False, the file is missing.
+    """
+    try:
+        (root / checker.CATALOGUE_RELPATH).is_file()
+    except OSError as exc:
+        return f"cannot read {checker.CATALOGUE_RELPATH}: {exc.strerror}"
+    return f"cannot read {checker.CATALOGUE_RELPATH}: file missing"
+
+
+def _may_still_search(directory: Path) -> bool:
+    """True when a listing of ``directory`` opens, whatever its mode says."""
+    try:
+        with os.scandir(directory):
+            return True
+    except PermissionError:
+        return False
+
+
+def test_a_root_under_a_directory_the_process_may_not_search_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The same probe reached through a second errno.
+
+    ``PermissionError`` is one class inside ``OSError``, so the arm holds the
+    handler to the class and not to one error. The input needs POSIX mode bits,
+    which root bypasses and Windows does not keep: where this process can still
+    search a mode-000 directory the arm cannot plant its input, and it skips.
+    Where it can, it is a red arm on Python 3.13 and a pin on 3.14 and later,
+    like the arm above.
+    """
+    locked = tmp_path / "locked"
+    root = locked / "tree"
+    _touch_demo_tree(root)
+    _write_catalogue(root, {"demo": _entry()})
+    locked.chmod(0o000)
+    try:
+        if _may_still_search(locked):
+            pytest.skip("this process may search a mode-000 directory")
+        found = checker.problems(root)
+        assert found == [_unreadable_line(root)], found
+        assert _named_by_main(root, capsys) == found
+    finally:
+        locked.chmod(0o700)
