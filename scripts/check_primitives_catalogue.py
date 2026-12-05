@@ -14,6 +14,10 @@ This script asserts that:
 * every entry has the eight fields (``id``, ``group``, ``name``, ``summary``,
   ``roots``, ``code``, ``docs``, ``adrs``), all non-empty, and no two entries
   share an id;
+* every value the checker compares or formats is a string: an entry's ``id``,
+  ``group``, ``name`` and ``summary``, and the catalogue's ``owner``, ``review``
+  and ``next_review``. A value YAML parsed as anything else — a number, a bool,
+  an unquoted date, a mapping or a list — is refused by field name;
 * every ``roots`` path is an existing DIRECTORY, and every ``code``, ``docs``
   or ``adrs`` path exists relative to the repository root. A listed path that is
   absolute or climbs out with ``..`` is refused, so the assertion stays relative
@@ -66,8 +70,8 @@ ENTRIES_KEY = "entries"
 MAP_RELPATH = Path("CLAUDE.md")
 MAP_HEADING = "### Architecture map"
 
-#: Every field an entry must state.
-REQUIRED_FIELDS = ("id", "group", "name", "summary", "roots", "code", "docs", "adrs")
+#: The entry fields that hold one string each.
+SCALAR_FIELDS = ("id", "group", "name", "summary")
 
 #: The fields whose values are paths checked against the tree.
 LIBRARY_FIELDS = ("roots", "code", "docs", "adrs")
@@ -109,12 +113,44 @@ def _missing(value: Any) -> bool:
     return False
 
 
+def _yaml_kind(value: Any) -> str:
+    """The kind a problem line names for a value that is not a string."""
+    if isinstance(value, dict):
+        return "a mapping"
+    if isinstance(value, list):
+        return "a list"
+    return type(value).__name__
+
+
+def _strings(
+    location: str, record: dict[str, Any], fields: tuple[str, ...]
+) -> tuple[dict[str, str], list[str]]:
+    """``(texts, problems)``: the string each of ``fields`` holds, by field name.
+
+    A field that holds nothing, or something YAML did not parse as a string,
+    becomes one problem line naming the field, so a value the checker compares
+    or formats is a string because it was checked, not because it was cast.
+    """
+    texts: dict[str, str] = {}
+    problems: list[str] = []
+    for field in fields:
+        value = record.get(field)
+        if _missing(value):
+            problems.append(f"{location}: missing or empty '{field}'.")
+        elif isinstance(value, str):
+            texts[field] = value
+        else:
+            found = _yaml_kind(value)
+            problems.append(f"{location}: '{field}' must be a string, not {found}.")
+    return texts, problems
+
+
 def _parse_entry(location: str, record: Any) -> tuple[Entry | None, list[str]]:
     """``(entry, problems)`` for one YAML record read from ``location``."""
     if not isinstance(record, dict):
         return None, [f"{location}: an entry is not a mapping."]
-    problems: list[str] = []
-    for field in REQUIRED_FIELDS:
+    texts, problems = _strings(location, record, SCALAR_FIELDS)
+    for field in LIBRARY_FIELDS:
         if _missing(record.get(field)):
             problems.append(f"{location}: missing or empty '{field}'.")
     for field in LIBRARY_FIELDS:
@@ -127,10 +163,10 @@ def _parse_entry(location: str, record: Any) -> tuple[Entry | None, list[str]]:
         return None, problems
     return (
         Entry(
-            identifier=str(record["id"]).strip(),
-            group=str(record["group"]).strip(),
-            name=str(record["name"]).strip(),
-            summary=str(record["summary"]).strip(),
+            identifier=texts["id"].strip(),
+            group=texts["group"].strip(),
+            name=texts["name"].strip(),
+            summary=texts["summary"].strip(),
             roots=tuple(record["roots"]),
             code_roots=tuple(record["code"]),
             docs=tuple(record["docs"]),
@@ -174,11 +210,7 @@ def _metadata_problems(document: Any) -> list[str]:
     """Every problem with the catalogue metadata in ``document``."""
     if not isinstance(document, dict):
         return [f"{CATALOGUE_RELPATH}: not a mapping."]
-    return [
-        f"{CATALOGUE_RELPATH}: missing or empty '{field}'."
-        for field in REQUIRED_METADATA
-        if _missing(document.get(field))
-    ]
+    return _strings(str(CATALOGUE_RELPATH), document, REQUIRED_METADATA)[1]
 
 
 def _slugify(label: str) -> str:

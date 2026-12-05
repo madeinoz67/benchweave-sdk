@@ -29,7 +29,11 @@ Arms:
   (AC-4, BP-0152 rule 5);
 * the typing gate still covers the checker, pinned as the whole expected list of
   ``[tool.mypy] files`` — so a value that narrows to a string or drops a path
-  reddens this test instead of quietly shrinking the gate's reach.
+  reddens this test instead of quietly shrinking the gate's reach;
+* a compared or formatted scalar that YAML did not parse as a string — an
+  entry's ``id``, ``group``, ``name`` or ``summary``, or the catalogue's
+  ``owner``, ``review`` or ``next_review``, an unquoted date included — is
+  refused by field name (AC-1 of tracker benchweave#733).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -45,6 +49,7 @@ purpose and not a gap it leaves open.
 from __future__ import annotations
 
 import importlib.util
+import re
 import tomllib
 from pathlib import Path
 from types import ModuleType
@@ -319,3 +324,89 @@ def test_the_mypy_gate_covers_the_checker() -> None:
         "the typing gate's reach changed: [tool.mypy] files must stay exactly "
         f"{MYPY_GATE_FILES!r}, or this pin must move with it in the same change."
     )
+
+
+# --- Tracker benchweave#733: the hardening arms. They append after the
+# typing-gate pin, so a change that edits a test higher in this module merges
+# cleanly with them.
+
+#: A value of every kind YAML produces that is not a string, each with the name
+#: the refusal gives it.
+NON_STRINGS = [
+    (123, "int"),
+    (1.5, "float"),
+    (True, "bool"),
+    ({"a": "b"}, "a mapping"),
+    (["x"], "a list"),
+]
+NON_STRING_IDS = ["int", "float", "bool", "mapping", "list"]
+
+
+def _touch_demo_tree(root: Path) -> None:
+    """Every path the demo entry lists, so the one problem a test plants is the only one."""
+    _touch(
+        root,
+        "src/demo/",
+        "src/demo/demo.py",
+        "docs/internal/invariants.md",
+        "docs/adr/0001-demo.md",
+    )
+
+
+@pytest.mark.parametrize(("value", "kind"), NON_STRINGS, ids=NON_STRING_IDS)
+@pytest.mark.parametrize("field", ["id", "group", "name", "summary"])
+def test_a_non_string_entry_scalar_is_refused_by_field_name(
+    tmp_path: Path, field: str, value: Any, kind: str
+) -> None:
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(tmp_path, {"demo": _entry(**{field: value})}, map_labels=["Demo"])
+    found = checker.problems(tmp_path)
+    assert found[:1] == [f"entries[0]: '{field}' must be a string, not {kind}."]
+
+
+@pytest.mark.parametrize(("value", "kind"), NON_STRINGS, ids=NON_STRING_IDS)
+@pytest.mark.parametrize("field", ["owner", "review", "next_review"])
+def test_a_non_string_catalogue_metadata_scalar_is_refused_by_field_name(
+    tmp_path: Path, field: str, value: Any, kind: str
+) -> None:
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(tmp_path, {"demo": _entry()}, metadata={**_metadata(), field: value})
+    found = checker.problems(tmp_path)
+    assert found[:1] == [f"{checker.CATALOGUE_RELPATH}: '{field}' must be a string, not {kind}."]
+
+
+def test_an_unquoted_next_review_date_is_refused_as_a_non_string(tmp_path: Path) -> None:
+    _touch_demo_tree(tmp_path)
+    _write_catalogue(tmp_path, {"demo": _entry()})
+    path = tmp_path / "docs" / "internal" / "primitives-catalogue.yaml"
+    quoted = path.read_text(encoding="utf-8")
+    # PyYAML resolves an unquoted ISO date to a datetime.date, not a string.
+    unquoted, replacements = re.subn(
+        r"next_review: (['\"]?)2027-06-04\1", "next_review: 2027-06-04", quoted
+    )
+    assert replacements == 1, quoted
+    path.write_text(unquoted, encoding="utf-8")
+    found = checker.problems(tmp_path)
+    assert found[:1] == [
+        f"{checker.CATALOGUE_RELPATH}: 'next_review' must be a string, not date."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "where", "location"),
+    [("summary", "entry", "entries[0]"), ("owner", "metadata", str(checker.CATALOGUE_RELPATH))],
+    ids=["entry", "metadata"],
+)
+def test_a_blank_string_is_still_missing_or_empty_not_mistyped(
+    tmp_path: Path, field: str, where: str, location: str
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #733 too. It holds
+    the typed refusal to the kind of the value, so tightening cannot turn a
+    blank string into a type problem."""
+    _touch_demo_tree(tmp_path)
+    if where == "entry":
+        _write_catalogue(tmp_path, {"demo": _entry(**{field: "  \n"})}, map_labels=["Demo"])
+    else:
+        _write_catalogue(tmp_path, {"demo": _entry()}, metadata={**_metadata(), field: "  \n"})
+    found = checker.problems(tmp_path)
+    assert found[:1] == [f"{location}: missing or empty '{field}'."]
