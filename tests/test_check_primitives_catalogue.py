@@ -33,7 +33,12 @@ Arms:
 * a compared or formatted scalar that YAML did not parse as a string — an
   entry's ``id``, ``group``, ``name`` or ``summary``, or the catalogue's
   ``owner``, ``review`` or ``next_review``, an unquoted date included — is
-  refused by field name (AC-1 of tracker benchweave#733).
+  refused by field name (AC-1 of tracker benchweave#733);
+* a catalogue the loader cannot read (not UTF-8, or nested past the
+  interpreter's recursion limit) is named at both load sites — the run
+  ``main`` makes and ``load_entries`` — instead of ending as a traceback, and
+  so are a ``CLAUDE.md`` that is not UTF-8 and a listed path the filesystem
+  will not examine (AC-2 of #733).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -51,6 +56,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -410,3 +416,119 @@ def test_a_blank_string_is_still_missing_or_empty_not_mistyped(
         _write_catalogue(tmp_path, {"demo": _entry()}, metadata={**_metadata(), field: "  \n"})
     found = checker.problems(tmp_path)
     assert found[:1] == [f"{location}: missing or empty '{field}'."]
+
+
+#: Past the nesting depth at which PyYAML's loader raises RecursionError on
+#: Python 3.13 at the default recursion limit of 1000: measured from 495 in a
+#: bare run and from 480 under pytest. Depth 100 loads.
+TOO_DEEP = 2000
+
+#: The prefix ``main`` puts on every problem line it prints.
+PREFIX = "primitives_catalogue: "
+
+
+def _mirror(root: Path) -> Path:
+    """A clean mirror of the shipped catalogue tree; the catalogue's path."""
+    _mirror_catalogue_tree(root)
+    return root / "docs" / "internal" / "primitives-catalogue.yaml"
+
+
+def _append_a_non_utf8_byte(path: Path) -> None:
+    path.write_bytes(path.read_bytes() + b"\n# caf\xe9\n")
+
+
+def _nest(path: Path, depth: int) -> None:
+    """Append a key whose value is ``depth`` sequences deep."""
+    padding = f"padding: {'[' * depth}{']' * depth}\n"
+    path.write_text(path.read_text(encoding="utf-8") + padding, encoding="utf-8")
+
+
+def _nest_past_the_recursion_limit(path: Path) -> None:
+    _nest(path, TOO_DEEP)
+
+
+def _named_by_main(root: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """The problem lines ``main`` prints for the tree at ``root``, prefix removed."""
+    code = checker.main(["--root", str(root)])
+    captured = capsys.readouterr()
+    assert (code, captured.out) == (1, ""), captured.err
+    return [line.removeprefix(PREFIX) for line in captured.err.splitlines()]
+
+
+def _named_by_load_entries(
+    root: Path, _capsys: pytest.CaptureFixture[str]
+) -> list[str]:
+    """The problems ``load_entries`` returns for the catalogue under ``root``."""
+    catalogue = root / "docs" / "internal" / "primitives-catalogue.yaml"
+    entries, found = checker.load_entries(catalogue)
+    assert entries == ()
+    return found
+
+
+@pytest.mark.parametrize(
+    "load", [_named_by_main, _named_by_load_entries], ids=["main", "load_entries"]
+)
+@pytest.mark.parametrize(
+    ("corrupt", "named"),
+    [
+        (_append_a_non_utf8_byte, "not UTF-8 text"),
+        (_nest_past_the_recursion_limit, "nested too deeply to load"),
+    ],
+    ids=["not-utf8", "nested-too-deeply"],
+)
+def test_a_catalogue_the_loader_cannot_read_is_named_at_both_load_sites(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    corrupt: Callable[[Path], None],
+    named: str,
+    load: Callable[[Path, pytest.CaptureFixture[str]], list[str]],
+) -> None:
+    corrupt(_mirror(tmp_path))
+    found = load(tmp_path, capsys)
+    assert len(found) == 1, found
+    assert found[0].startswith(f"{checker.CATALOGUE_RELPATH}: {named}: ")
+
+
+@pytest.mark.parametrize("field", ["code", "roots"])
+def test_a_listed_path_with_a_component_too_long_for_the_filesystem_is_named(
+    tmp_path: Path, field: str
+) -> None:
+    """The arm pins that the run ends in a line naming the path. On macOS and
+    Linux the probe raises ``ENAMETOOLONG`` on the unfixed checker, which is the
+    red. A filesystem that answers the probe for a too-long name by reporting
+    it not found gives the ordinary missing-path line, so the arm is a pin there."""
+    _touch_demo_tree(tmp_path)
+    too_long = f"src/{'a' * 300}"
+    record = _entry()
+    record[field] = [*record[field], f"{too_long}/" if field == "roots" else too_long]
+    _write_catalogue(tmp_path, {"demo": record})
+    found = checker.problems(tmp_path)
+    assert found, "the long component was not reported"
+    assert found[0].startswith(("cannot examine path ", "missing path ")), found[0]
+    assert too_long in found[0] and "`demo`" in found[0], found[0]
+
+
+def test_a_claude_md_that_is_not_utf8_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _mirror(tmp_path)
+    _append_a_non_utf8_byte(tmp_path / "CLAUDE.md")
+    found = _named_by_main(tmp_path, capsys)
+    assert len(found) == 1, found
+    assert found[0].startswith(f"{checker.MAP_RELPATH}: not UTF-8 text: ")
+
+
+def test_a_catalogue_nested_within_the_loader_s_limit_still_passes(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #733 too. It holds
+    the nesting refusal to documents that overflow the loader."""
+    _nest(_mirror(tmp_path), 100)
+    assert checker.problems(tmp_path) == []
+
+
+def test_an_absent_claude_md_still_lets_the_inventory_arm_abstain(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #733 too. An absent
+    map is the inventory arm's documented abstention, and naming a map that is
+    not UTF-8 must leave it alone."""
+    _mirror(tmp_path)
+    (tmp_path / "CLAUDE.md").unlink()
+    assert checker.problems(tmp_path) == []

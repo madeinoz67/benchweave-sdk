@@ -27,9 +27,13 @@ This script asserts that:
   is the source of truth for the block inventory, so a subsystem added to the
   map without an entry, or an entry with no map row, reddens.
 
-Refusals print one ``primitives_catalogue:`` line per problem and exit 1. A
-catalogue whose entries are well formed and whose listed paths all exist prints
-one summary line and exits 0.
+Refusals print one ``primitives_catalogue:`` line per problem and exit 1. An
+input the checker cannot examine is refused the same way instead of ending the
+run as a traceback: a catalogue that is not UTF-8 or is nested past the
+loader's recursion limit, a ``CLAUDE.md`` that is not UTF-8, and a listed path
+the filesystem will not answer for, such as a component longer than it accepts.
+The run stops at the first such path. A catalogue whose entries are well formed
+and whose listed paths all exist prints one summary line and exits 0.
 
 The loader is PyYAML, pinned at the version the ``primitives-catalogue`` CI job
 installs. It replaced a stdlib-only Markdown-table reader when the catalogue
@@ -48,6 +52,9 @@ What this does not catch, stated so the claim does not outrun it:
 * the entry summaries, docs and decision records are authored, not generated.
   Rule 8's generation arm covers the block inventory only (below); a module
   added to a primitive's root is not discovered into an entry automatically.
+* a ``--root`` the filesystem will not answer for. The probe for the catalogue
+  file runs ahead of the handlers, so a root whose own path is too long for the
+  filesystem still ends the run as a traceback. The CI job passes no ``--root``.
 """
 
 from __future__ import annotations
@@ -98,6 +105,15 @@ class Entry(NamedTuple):
 
 
 def _load_yaml(path: Path) -> Any:
+    """The parsed YAML at ``path``.
+
+    Raises what the loader raises, and the callers name each: ``OSError``,
+    ``yaml.YAMLError``, ``RecursionError`` for a document nested past the
+    interpreter's limit, and ``UnicodeDecodeError`` for a file that is not
+    UTF-8. PyYAML wraps a decode error in a ``yaml.ReaderError`` only on its
+    bytes path; the loader is handed a UTF-8 text handle, so a decode error
+    surfaces bare.
+    """
     with path.open("r", encoding="utf-8") as handle:
         return yaml.safe_load(handle)
 
@@ -203,6 +219,10 @@ def load_entries(path: Path) -> tuple[tuple[Entry, ...], list[str]]:
         return (), [f"{CATALOGUE_RELPATH}: cannot read: {exc}"]
     except yaml.YAMLError as exc:
         return (), [f"{CATALOGUE_RELPATH}: not valid YAML: {exc}"]
+    except UnicodeDecodeError as exc:
+        return (), [f"{CATALOGUE_RELPATH}: not UTF-8 text: {exc}"]
+    except RecursionError as exc:
+        return (), [f"{CATALOGUE_RELPATH}: nested too deeply to load: {exc}"]
     return _entries_from_document(document)
 
 
@@ -223,7 +243,8 @@ def _expected_blocks(root: Path) -> tuple[str, ...] | None:
 
     ``None`` means the file or the heading is absent, so the inventory arm has no
     source to compare against and abstains. A heading that is present but
-    declares no rows is a problem the caller reports.
+    declares no rows is a problem the caller reports. A file that is not UTF-8
+    is a problem too: it raises ``UnicodeDecodeError``, which the caller names.
     """
     try:
         text = (root / MAP_RELPATH).read_text(encoding="utf-8")
@@ -252,7 +273,10 @@ def _expected_blocks(root: Path) -> tuple[str, ...] | None:
 
 def _inventory_problems(root: Path, identifiers: list[str]) -> list[str]:
     """Problems where the catalogue's entry set and the Architecture map differ."""
-    expected = _expected_blocks(root)
+    try:
+        expected = _expected_blocks(root)
+    except UnicodeDecodeError as exc:
+        return [f"{MAP_RELPATH}: not UTF-8 text: {exc}"]
     if expected is None:
         return []
     if not expected:
@@ -298,6 +322,10 @@ def check(root: Path) -> tuple[list[str], int, int]:
         document = _load_yaml(path)
     except (OSError, yaml.YAMLError) as exc:
         return ([f"{CATALOGUE_RELPATH}: not readable YAML: {exc}"], 0, 0)
+    except UnicodeDecodeError as exc:
+        return ([f"{CATALOGUE_RELPATH}: not UTF-8 text: {exc}"], 0, 0)
+    except RecursionError as exc:
+        return ([f"{CATALOGUE_RELPATH}: nested too deeply to load: {exc}"], 0, 0)
     if not isinstance(document, dict):
         return ([f"{CATALOGUE_RELPATH}: not a mapping."], 0, 0)
     entries, problems = _entries_from_document(document)
@@ -310,7 +338,18 @@ def check(root: Path) -> tuple[list[str], int, int]:
     for listed_path in listed:
         if _escapes_root(listed_path):
             problems.append(f"path '{listed_path}' escapes the repository root.")
-        elif not (root / listed_path).exists():
+            continue
+        try:
+            present = (root / listed_path).exists()
+        except OSError as exc:
+            # Returns here rather than continuing: a root is examined again by
+            # the directory check below, and the same error would escape there.
+            problems.append(
+                f"cannot examine path '{listed_path}'"
+                f" (listed by {_join(listed[listed_path])}): {exc.strerror or exc}."
+            )
+            return (problems, len(entries), len(listed))
+        if not present:
             problems.append(
                 f"missing path '{listed_path}' (listed by {_join(listed[listed_path])})."
             )
