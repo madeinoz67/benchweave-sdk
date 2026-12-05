@@ -27,9 +27,14 @@ This script asserts that:
   is the source of truth for the block inventory, so a subsystem added to the
   map without an entry, or an entry with no map row, reddens.
 
-Refusals print one ``primitives_catalogue:`` line per problem and exit 1. An
-input the checker cannot examine is refused the same way instead of ending the
-run as a traceback: a root the filesystem will not answer for, such as one
+Refusals print one ``primitives_catalogue:`` line per problem and exit 1, and
+each is one physical line. A catalogue value can hold a line break or a
+character that cannot print. Both are written as an escape at the one place a
+line is printed, so no value can start a log line, and on a GitHub Actions
+runner none can start a workflow command.
+
+An input the checker cannot examine is refused the same way instead of ending
+the run as a traceback: a root the filesystem will not answer for, such as one
 whose own path is too long or one under a directory the process may not
 search; a catalogue that is not UTF-8 or is nested past the loader's recursion
 limit; a ``CLAUDE.md`` that is not UTF-8; and a listed path the filesystem will
@@ -381,6 +386,21 @@ def problems(root: Path) -> list[str]:
     return found
 
 
+def _one_line(text: str) -> str:
+    """``text`` with every character that cannot sit in a log line written as an escape.
+
+    A problem line interpolates catalogue values, and a value can hold a line
+    break or a control character. Printed raw, the value could start a log line,
+    and on a GitHub Actions runner a line that starts with ``::`` is a workflow
+    command. ``str.isprintable()`` decides what cannot sit in a line: it rejects
+    the controls, the Unicode line separators and the format characters.
+    """
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -398,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root if args.root is not None else Path(__file__).resolve().parents[1]
     found, entries, paths = check(root)
     for problem in found:
-        print(f"primitives_catalogue: {problem}", file=sys.stderr)
+        print(f"primitives_catalogue: {_one_line(problem)}", file=sys.stderr)
     if found:
         return 1
     print(f"primitives_catalogue: {entries} entries, {paths} paths, all present.")
