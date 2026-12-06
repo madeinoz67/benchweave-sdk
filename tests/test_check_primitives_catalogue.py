@@ -67,7 +67,19 @@ Arms:
   the mapping's own; the scan runs once per mapping; ``<<`` is not a key of the
   mapping; ``id`` and ``ID`` are two keys; ``=`` is one; a block scalar and a
   comment are not keys; and a key the loader cannot hash keeps the loader's own
-  refusal. Each pin passes on the checker before #739 too (AC-4 of #739).
+  refusal. Each pin passes on the checker before #739 too (AC-4 of #739);
+* a scalar whose standard tag its text cannot fill — ``!!int``, ``!!float``,
+  ``!!bool`` and ``!!timestamp``, as a value and as a key, and once with no tag
+  written — is refused at the load, at both load sites. One line names the tag as
+  the loader resolved it, the scalar's text and where the node starts, instead of a
+  traceback. The check sits around each tag's own constructor, and a text that holds
+  a line break is one printable line (AC-1 and AC-2 of tracker benchweave#741);
+* pins for what that check leaves alone, so it stays the loader's own meaning: each
+  valid text of the four tags and of every other standard tag; a typed field under a
+  tag that fills, refused byte for byte as #733 refuses it; a valid tagged key; the
+  plain loader's constructor table, which the check does not touch; a refusal the
+  loader already makes; and a repeated key, named before a badly tagged key on a
+  later line. Each pin passes on the checker before #741 too (AC-3 and AC-4 of #741).
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -81,7 +93,10 @@ gate's reach fixed rather than extending it: a file legitimately joining
 purpose and not a gap it leaves open. Both #736 root arms are pins on Python 3.14
 and later, where the probe answers False and the run already ended in a line, and
 the unsearchable-root arm skips where POSIX mode bits do not hold: run as root, and
-on Windows.
+on Windows. The #741 check is registered by tag, so it refuses a plain scalar the
+resolver types the same way. One arm holds that for a date. A plain number past the
+interpreter's limit on the digits in a string is refused by the same line, and no
+arm holds it: the limit is the interpreter's setting and not the loader's.
 """
 
 from __future__ import annotations
@@ -1427,3 +1442,552 @@ def test_a_key_the_loader_cannot_hash_keeps_the_loader_s_own_refusal(
         f"{checker.CATALOGUE_RELPATH}: not readable YAML: while constructing a mapping"
     ), lines[0]
     assert "found unhashable key" in lines[0], lines[0]
+
+
+# --- Tracker benchweave#741: a scalar whose standard tag its text cannot fill. They
+# append after the #739 pins, for the same reason.
+
+#: The four standard tags whose constructor raises for a text the tag cannot hold, each as
+#: the loader resolved it. That spelling is the same however the scalar was typed: ``!!int``
+#: and ``!<tag:yaml.org,2002:int>`` resolve alike, and so does a plain scalar the resolver
+#: types the same way.
+INT = "tag:yaml.org,2002:int"
+FLOAT = "tag:yaml.org,2002:float"
+BOOL = "tag:yaml.org,2002:bool"
+TIMESTAMP = "tag:yaml.org,2002:timestamp"
+
+
+def _rewritten(text: str, old: str, new: str) -> str:
+    """``text`` with its one occurrence of ``old`` replaced by ``new``."""
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
+#: The entry is a merge of an anchored mapping whose one value its tag cannot fill.
+CATALOGUE_MERGING_AN_UNFILLABLE_VALUE = """\
+owner: Stephen
+review: every six months
+next_review: '2027-06-04'
+t: &t
+  x: !!int not-a-number
+entries:
+  - <<: *t
+    id: demo
+    group: demo
+    name: Demo
+    summary: One block.
+    roots:
+      - src/demo/
+    code:
+      - src/demo/demo.py
+    docs:
+      - docs/internal/invariants.md
+    adrs:
+      - docs/adr/0001-demo.md
+"""
+
+#: A catalogue with one scalar whose standard tag its text cannot fill, on a tree whose only
+#: problem is that scalar. Each row: a name; the catalogue; the tag as the loader resolved
+#: it; the scalar's text; and a spelling the catalogue gives where the node starts, from
+#: which the arm reads that line: the tag's line where one is written, and the scalar's own
+#: where none is.
+UNFILLABLE_SCALARS = [
+    (
+        "int-text",
+        RAW_METADATA + _raw_entry() + "x: !!int not-a-number\n",
+        INT,
+        "not-a-number",
+        "!!int not-a-number",
+    ),
+    ("int-empty", RAW_METADATA + _raw_entry() + "x: !!int\n", INT, "", "x: !!int"),
+    (
+        "int-sign",
+        RAW_METADATA + _raw_entry() + 'x: !!int "-"\n',
+        INT,
+        "-",
+        "x: !!int",
+    ),
+    (
+        "float-text",
+        RAW_METADATA + _raw_entry() + "x: !!float not-a-number\n",
+        FLOAT,
+        "not-a-number",
+        "!!float not-a-number",
+    ),
+    (
+        "float-empty",
+        RAW_METADATA + _raw_entry() + "x: !!float\n",
+        FLOAT,
+        "",
+        "x: !!float",
+    ),
+    (
+        "bool-text",
+        RAW_METADATA + _raw_entry() + "x: !!bool maybe\n",
+        BOOL,
+        "maybe",
+        "!!bool maybe",
+    ),
+    (
+        "timestamp-text",
+        RAW_METADATA + _raw_entry() + "x: !!timestamp not-a-date\n",
+        TIMESTAMP,
+        "not-a-date",
+        "!!timestamp not-a-date",
+    ),
+    (
+        "timestamp-range",
+        RAW_METADATA + _raw_entry() + "x: !!timestamp 2026-13-01\n",
+        TIMESTAMP,
+        "2026-13-01",
+        "!!timestamp 2026-13-01",
+    ),
+    (
+        "plain-timestamp-range",
+        RAW_METADATA + _raw_entry() + "x: 2026-13-01\n",
+        TIMESTAMP,
+        "2026-13-01",
+        "x: 2026-13-01",
+    ),
+    (
+        "key-int",
+        RAW_METADATA + "!!int not-a-number: x\n" + _raw_entry(),
+        INT,
+        "not-a-number",
+        "!!int not-a-number",
+    ),
+    ("key-int-empty", RAW_METADATA + "!!int : x\n" + _raw_entry(), INT, "", "!!int : x"),
+    (
+        "key-bool",
+        RAW_METADATA + "!!bool maybe: x\n" + _raw_entry(),
+        BOOL,
+        "maybe",
+        "!!bool maybe",
+    ),
+    (
+        "key-timestamp",
+        RAW_METADATA + "!!timestamp not-a-date: x\n" + _raw_entry(),
+        TIMESTAMP,
+        "not-a-date",
+        "!!timestamp not-a-date",
+    ),
+    (
+        "field",
+        RAW_METADATA
+        + _rewritten(_raw_entry(), "summary: One block.", "summary: !!int not-a-number"),
+        INT,
+        "not-a-number",
+        "summary: !!int not-a-number",
+    ),
+    (
+        "metadata",
+        _rewritten(RAW_METADATA, "owner: Stephen", "owner: !!bool maybe") + _raw_entry(),
+        BOOL,
+        "maybe",
+        "owner: !!bool maybe",
+    ),
+    (
+        "list-item",
+        RAW_METADATA + _raw_entry() + "x:\n  - 1\n  - !!int not-a-number\n",
+        INT,
+        "not-a-number",
+        "!!int not-a-number",
+    ),
+    (
+        "mapping-never-read",
+        RAW_METADATA
+        + "practices:\n  - id: BP-0152\n    why: !!int not-a-number\n"
+        + _raw_entry(),
+        INT,
+        "not-a-number",
+        "!!int not-a-number",
+    ),
+    (
+        "merge-value-only",
+        CATALOGUE_MERGING_AN_UNFILLABLE_VALUE,
+        INT,
+        "not-a-number",
+        "!!int not-a-number",
+    ),
+    (
+        "block-scalar",
+        RAW_METADATA + _raw_entry() + "x: !!int |-\n      not-a-number\n",
+        INT,
+        "not-a-number",
+        "x: !!int |-",
+    ),
+    (
+        "verbatim-tag",
+        RAW_METADATA + _raw_entry() + "x: !<tag:yaml.org,2002:int> not-a-number\n",
+        INT,
+        "not-a-number",
+        "!<tag:yaml.org,2002:int>",
+    ),
+    (
+        "key-after-value",
+        RAW_METADATA + _raw_entry() + "x: !!int not-a-number\n!!bool maybe: y\n",
+        BOOL,
+        "maybe",
+        "!!bool maybe: y",
+    ),
+    (
+        "log-contract",
+        RAW_METADATA + "!!bool " + BREAKING_KEY + ": 1\n" + _raw_entry(),
+        BOOL,
+        "x\n::error::forged",
+        BREAKING_KEY,
+    ),
+]
+
+#: A scalar whose text holds a character a log line cannot carry, written as the catalogue
+#: writes it in a double-quoted scalar. The first row is ``log-contract`` again: the same
+#: catalogue, held to the log contract on its own. The other two put the character in a
+#: value under ``!!int``: a Unicode line separator, and a vertical tab.
+BREAKING_SCALARS = [
+    UNFILLABLE_SCALARS[-1],
+    (
+        "value-line-separator",
+        RAW_METADATA + _raw_entry() + 'x: !!int "one\\u2028two"\n',
+        INT,
+        "one\u2028two",
+        'x: !!int "one\\u2028two"',
+    ),
+    (
+        "value-vertical-tab",
+        RAW_METADATA + _raw_entry() + 'x: !!int "one\\vtwo"\n',
+        INT,
+        "one\x0btwo",
+        'x: !!int "one\\vtwo"',
+    ),
+]
+
+
+def _holds_an_unfillable_line(
+    line: str, named: str, text: str, tag: str, scalar: str, spelling: str
+) -> None:
+    """Hold one problem line to what the refusal of a scalar its tag cannot fill names.
+
+    The line is held to its prefix, to the tag as the loader resolved it, to the scalar's
+    text as its ``repr``, and to the line where the node starts, which is read from the
+    catalogue itself and not from a second copy of it.
+    """
+    assert line.startswith(f"{checker.CATALOGUE_RELPATH}: {named}: "), line
+    assert tag in line, line
+    assert repr(scalar) in line, line
+    [given] = _lines_giving(text, (spelling,))
+    assert line.rsplit(", line ", 1)[-1].startswith(f"{given}, column"), line
+
+
+def _unfillable_line(
+    root: Path,
+    capsys: pytest.CaptureFixture[str],
+    load: Callable[[Path, pytest.CaptureFixture[str]], list[str]],
+    named: str,
+    text: str,
+    tag: str,
+    scalar: str,
+    spelling: str,
+) -> None:
+    """Hold ``load`` to the one problem line a scalar its tag cannot fill gets."""
+    _touch_demo_tree(root)
+    _write_raw_catalogue(root, text)
+    found = load(root, capsys)
+    assert len(found) == 1, found
+    _holds_an_unfillable_line(found[0], named, text, tag, scalar, spelling)
+
+
+@pytest.mark.parametrize(("load", "named"), LOAD_SITES, ids=["main", "load_entries"])
+@pytest.mark.parametrize(
+    ("name", "text", "tag", "scalar", "spelling"),
+    UNFILLABLE_SCALARS,
+    ids=[row[0] for row in UNFILLABLE_SCALARS],
+)
+def test_a_scalar_its_tag_cannot_fill_is_refused_at_both_load_sites(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    load: Callable[[Path, pytest.CaptureFixture[str]], list[str]],
+    named: str,
+    name: str,
+    text: str,
+    tag: str,
+    scalar: str,
+    spelling: str,
+) -> None:
+    """A red arm: at base the constructor's own exception left the checker and the run ended
+    as a traceback. PyYAML's constructors for ``!!int``, ``!!float``, ``!!bool`` and
+    ``!!timestamp`` raise a plain ``ValueError``, ``IndexError``, ``KeyError`` or
+    ``AttributeError`` for a text the tag cannot hold. None is a ``yaml.YAMLError``, so
+    neither load site named one.
+
+    Each tag is refused in the shapes a catalogue can give it: an unread field, an empty
+    text, a quoted sign, a key, a key with an empty text, a field the checker reads, the
+    metadata, an item of a list, a mapping the checker never reads, a mapping that exists
+    only as a merge value, a block scalar, and the tag written out in full.
+    ``plain-timestamp-range`` holds that the check sits on the tag and not on its spelling:
+    no tag is written, and the resolver's own choice of ``timestamp`` for ``2026-13-01`` is
+    refused like the written one. ``key-after-value`` holds the loader's order: the scan
+    builds each mapping's keys before their values, so a badly tagged key on a LATER line is
+    named over a badly tagged value on an earlier one, and the line is the key's."""
+    _unfillable_line(tmp_path, capsys, load, named, text, tag, scalar, spelling)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "tag", "scalar", "spelling"),
+    BREAKING_SCALARS,
+    ids=[row[0] for row in BREAKING_SCALARS],
+)
+def test_an_unfillable_scalar_holding_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    text: str,
+    tag: str,
+    scalar: str,
+    spelling: str,
+) -> None:
+    """Holds the new refusal to the one-line rule at the print site. A red arm: at base the
+    run ended as a traceback. The scalar's ``repr`` carries its line break as an escape, and
+    the loader's mark carries a line break of its own. Both must reach the log as one
+    printable line, and no line may start a workflow command."""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, text)
+    assert checker.main(["--root", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "", captured.out
+    lines = _physical_lines(captured.err)
+    assert len(lines) == 1, lines
+    [line] = lines
+    _holds_an_unfillable_line(
+        line.removeprefix(PREFIX), "not readable YAML", text, tag, scalar, spelling
+    )
+    assert line.startswith(PREFIX), line
+    assert line.isprintable(), line
+    assert not line.startswith(("::", "##[")), line
+
+
+# --- The pins. Each passes on the checker before #741 too, and holds the check to the
+# loader's own meaning: none is red evidence for the defect.
+
+#: A text under each standard tag that the base constructor accepts, as the unread field
+#: ``x:`` gives it. The four checked tags come first, each with a form a pattern of the
+#: checker's own could refuse: the sexagesimal, the underscore, the text with spaces, the
+#: overflow to infinity, and ``.nan``. Then the tags the check does not touch.
+FILLING_TAGS = [
+    "!!int 5",
+    "!!int 0x1F",
+    "!!int 1:2:3",
+    "!!int -5",
+    "!!int 1_000",
+    '!!int " 12 "',
+    "!!float 1.5",
+    "!!float .inf",
+    "!!float .nan",
+    "!!float 1e999",
+    "!!float 1:30.5",
+    "!!bool TRUE",
+    "!!bool off",
+    "!!timestamp 2027-01-01",
+    "!!timestamp 2001-12-14t21:59:43.10-05:00",
+    "!!binary aGVsbG8=",
+    "!!null anything",
+    "!!str 5",
+    "!!omap [a: 1, b: 2]",
+    "!!pairs [a: 1, a: 2]",
+    "!!set {a, b}",
+    "!!seq [1, 2]",
+    "!!map {a: 1}",
+]
+
+
+@pytest.mark.parametrize("tagged", FILLING_TAGS, ids=FILLING_TAGS)
+def test_a_text_that_fills_its_explicit_tag_is_not_refused(
+    tmp_path: Path, tagged: str
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #741 too. It holds that the
+    base constructor alone decides whether a text fills its tag: the check calls it and
+    refuses only when it raises. It kills a check that judges the text by a pattern of its
+    own, which would refuse the sexagesimal, ``.nan``, the overflow and the text with
+    spaces."""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, RAW_METADATA + _raw_entry() + f"x: {tagged}\n")
+    assert checker.problems(tmp_path) == []
+
+
+def _location(where: str) -> str:
+    """The location a problem line names: an entry's field, or the catalogue's metadata."""
+    return "entries[0]" if where == "entry" else str(checker.CATALOGUE_RELPATH)
+
+
+def _catalogue_with(where: str, old: str, new: str) -> str:
+    """The demo catalogue with ``new`` in place of ``old``, in the entry or in the metadata."""
+    if where == "entry":
+        return RAW_METADATA + _rewritten(_raw_entry(), old, new)
+    return _rewritten(RAW_METADATA, old, new) + _raw_entry()
+
+
+#: A field the checker reads, under a tag that fills it. Each row: a name; whether the field
+#: is in the entry or in the metadata; the line the catalogue gives the field; the line with
+#: the tag; and the kind the typed refusal names. A tag that builds a string gives no
+#: problem, ``!!null`` gives the missing-or-empty line, and ``!!binary`` builds bytes.
+TYPED_FIELDS = [
+    ("summary-int", "entry", "summary: One block.", "summary: !!int 5", "int"),
+    ("summary-float", "entry", "summary: One block.", "summary: !!float 1.5", "float"),
+    ("summary-bool", "entry", "summary: One block.", "summary: !!bool yes", "bool"),
+    (
+        "summary-timestamp",
+        "entry",
+        "summary: One block.",
+        "summary: !!timestamp 2027-01-01",
+        "date",
+    ),
+    (
+        "summary-binary",
+        "entry",
+        "summary: One block.",
+        "summary: !!binary aGVsbG8=",
+        "bytes",
+    ),
+    ("summary-str", "entry", "summary: One block.", "summary: !!str x", None),
+    ("summary-null", "entry", "summary: One block.", "summary: !!null x", "empty"),
+    ("id-int", "entry", "id: demo", "id: !!int 5", "int"),
+    (
+        "next_review-timestamp",
+        "metadata",
+        "next_review: '2027-06-04'",
+        "next_review: !!timestamp 2027-01-01",
+        "date",
+    ),
+    ("owner-binary", "metadata", "owner: Stephen", "owner: !!binary aGVsbG8=", "bytes"),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "where", "old", "new", "kind"),
+    TYPED_FIELDS,
+    ids=[row[0] for row in TYPED_FIELDS],
+)
+def test_a_typed_field_under_a_tag_that_fills_keeps_the_typed_refusal(
+    tmp_path: Path, name: str, where: str, old: str, new: str, kind: str | None
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #741 too. It holds that the
+    check returns what the base constructor returns and not a value of its own: a field the
+    checker reads arrives as the int, the float, the bool, the date or the bytes the tag
+    builds, and the typed refusal of #733 names it as it does without the tag. It kills a
+    check that returns a value of its own for a tagged scalar: its text, or its value
+    written as a string."""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, _catalogue_with(where, old, new))
+    found = checker.problems(tmp_path)
+    field = old.split(":", 1)[0]
+    location = _location(where)
+    if kind is None:
+        assert found == [], found
+    elif kind == "empty":
+        assert found[:1] == [f"{location}: missing or empty '{field}'."], found
+    else:
+        assert found[:1] == [f"{location}: '{field}' must be a string, not {kind}."], found
+
+
+#: A key under each standard tag whose text the base constructor accepts, as an unread key
+#: of the document gives it.
+FILLING_KEYS = [
+    "!!int 5",
+    "!!float 1.5",
+    "!!bool yes",
+    "!!timestamp 2027-01-01",
+    "!!binary aGVsbG8=",
+    "!!str alpha",
+    "!!null x",
+]
+
+
+@pytest.mark.parametrize("tagged", FILLING_KEYS, ids=FILLING_KEYS)
+def test_a_key_whose_text_fills_its_explicit_tag_is_not_refused(
+    tmp_path: Path, tagged: str
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #741 too. It holds that a key is
+    refused for its text and never for carrying a tag: the scan builds each key through the
+    same constructor as a value. It kills a check that refuses a key for carrying a tag, or
+    for building anything but a string."""
+    _touch_demo_tree(tmp_path)
+    _write_raw_catalogue(tmp_path, RAW_METADATA + f"{tagged}: x\n" + _raw_entry())
+    assert checker.problems(tmp_path) == []
+
+
+def test_the_check_leaves_the_plain_loader_s_constructor_table_alone() -> None:
+    """A pin, not a red arm: it passes on the checker before #741 too. It holds that the
+    check is this checker's loader's alone. This module loads the checker when it is
+    imported, so the registration has run by the time the arm does.
+
+    ``yaml.SafeLoader`` still holds ``SafeConstructor``'s own table, the four tags in it are
+    still ``SafeConstructor``'s own functions, and ``yaml.safe_load`` still raises what it
+    raised for a text that cannot fill a tag. It kills a registration on ``SafeConstructor``
+    or on ``SafeLoader``, which changes every other YAML read in the process."""
+    own = yaml.constructor.SafeConstructor.yaml_constructors
+    assert yaml.SafeLoader.yaml_constructors is own
+    for tag, name in ((INT, "int"), (FLOAT, "float"), (BOOL, "bool"), (TIMESTAMP, "timestamp")):
+        built = getattr(yaml.constructor.SafeConstructor, f"construct_yaml_{name}")
+        assert own[tag] is built, tag
+    with pytest.raises(ValueError):
+        yaml.safe_load("x: !!int not-a-number")
+    with pytest.raises(KeyError):
+        yaml.safe_load("x: !!bool maybe")
+    with pytest.raises(AttributeError):
+        yaml.safe_load("x: !!timestamp not-a-date")
+    with pytest.raises(IndexError):
+        yaml.safe_load("x: !!int")
+
+
+#: A text the loader already refuses, each as the unread field ``x:`` gives it. ``!!binary``
+#: refuses its own text; a tag the safe loader does not know is refused by name; and a
+#: sequence or a mapping under one of the four tags is refused for its kind. The last two are
+#: tags the loader meets as keys and names no constructor for.
+LOADER_S_OWN = [
+    '!!binary "not base64!"',
+    '!!binary "caf\u00e9"',
+    "!!binary aGVsbG8",
+    "!foo bar",
+    "!!int [1]",
+    "!!int {a: 1}",
+    "!!bool [1]",
+    "!!timestamp {a: 1}",
+    "!!omap foo",
+    "!!set foo",
+    "!!pairs foo",
+    "!!seq foo",
+    "!!map foo",
+    "!!python/object:os.system",
+    "!!merge foo",
+    "!!value foo",
+]
+
+
+@pytest.mark.parametrize("tagged", LOADER_S_OWN, ids=LOADER_S_OWN)
+def test_a_refusal_the_loader_already_makes_keeps_its_own_line(
+    tmp_path: Path, tagged: str
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #741 too. It holds that a refusal
+    the loader already makes keeps its own text: what ``load_entries`` returns is the line the
+    plain loader raises on the same file. It kills a check that catches ``yaml.YAMLError``
+    too, which would rewrite each of these lines, and one placed ahead of the constructor's
+    own check of the node's kind."""
+    path = _write_raw_catalogue(tmp_path, RAW_METADATA + _raw_entry() + f"x: {tagged}\n")
+    with path.open("r", encoding="utf-8") as handle, pytest.raises(yaml.YAMLError) as plain:
+        yaml.safe_load(handle)
+    _entries, found = checker.load_entries(path)
+    assert found == [f"{checker.CATALOGUE_RELPATH}: not valid YAML: {plain.value}"], found
+
+
+@pytest.mark.parametrize(("load", "named"), LOAD_SITES, ids=["main", "load_entries"])
+def test_a_repeated_key_is_named_before_a_tag_that_cannot_fill(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    load: Callable[[Path, pytest.CaptureFixture[str]], list[str]],
+    named: str,
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #741 too. It holds that the scan
+    for a repeated key runs before any value is built: ``y`` is given twice, and a key on the
+    next line carries ``!!bool maybe``. The repeat is the one line, and it names the line of
+    each occurrence. It kills a check that refuses while composing, ahead of the scan."""
+    text = RAW_METADATA + "y: 1\ny: 2\n!!bool maybe: z\n" + _raw_entry()
+    _repeated_key_line(tmp_path, capsys, load, named, text, "'y'", ("y: 1", "y: 2"), None)
