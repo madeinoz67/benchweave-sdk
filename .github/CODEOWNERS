@@ -1,0 +1,16 @@
+# Sensitive paths: changes here always need the owner's approval.
+# Everything else can auto-merge once required checks pass.
+/.github/                    @madeinoz67
+/.claude/                    @madeinoz67
+/.codex/                     @madeinoz67
+/.orca/                      @madeinoz67
+/.agents/                    @madeinoz67
+/.beads/                     @madeinoz67
+/scripts/                    @madeinoz67
+/CODEOWNERS                  @madeinoz67
+/pyproject.toml              @madeinoz67
+/uv.lock                     @madeinoz67
+/Makefile                    @madeinoz67
+/hatch_build.py              @madeinoz67
+/cliff.toml                  @madeinoz67
+/great-docs.yml              @madeinoz67
