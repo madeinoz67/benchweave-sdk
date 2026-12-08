@@ -69,3 +69,6 @@ dist/
 .codanna/index.ready
 .codanna/setup-in-progress
 .codanna/setup.log
+
+# Beads workspace gate lock (transient, at the repo root)
+.beads.gate.lock*
