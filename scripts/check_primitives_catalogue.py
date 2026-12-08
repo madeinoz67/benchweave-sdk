@@ -28,10 +28,11 @@ This script asserts that:
 * every ``roots`` path is an existing DIRECTORY, and every ``code``, ``docs``
   or ``adrs`` path exists, each of them a path that resolves inside the
   repository root. A listed path is refused before the filesystem is asked
-  whether it exists: by its text, when it is absolute or climbs out with
-  ``..``; and by where it resolves, when a symbolic link takes it outside the
-  root. The existence and directory assertions are made on a resolved path
-  that is inside the root, so neither follows a link out of it;
+  whether it exists: by its text, when under the rules of POSIX or of Windows
+  it is absolute, is rooted, names a drive, or climbs out with ``..``; and by
+  where it resolves, when a symbolic link takes it outside the root. The
+  existence and directory assertions are made on a resolved path that is inside
+  the root, so neither follows a link out of it;
 * the entry set equals the subsystems ``CLAUDE.md``'s Architecture map declares.
   That is the code-host-derived arm of BP-0152 rule 8: the repository's own map
   is the source of truth for the block inventory, so a subsystem added to the
@@ -126,11 +127,6 @@ What this does not catch, stated so the claim does not outrun it:
 * the catalogue file and the Architecture map. Each is read through its path as it
   is given, and that path is not resolved first. One that is a symbolic link to a
   file outside the root is read;
-* a listed path that leaves a root on Windows only: one that starts with a drive
-  letter and a colon, or with two backslashes. The text rule reads the path as
-  POSIX, under which it is relative. Where the path then resolves outside the
-  root the resolution rule refuses it, and where it does not, on POSIX, it is
-  reported as a missing path;
 * a tree that changes while the check runs. The probe is made on the resolved path,
   so the link that was resolved is not followed a second time. A directory on a
   resolved path that is replaced by a link between its resolution and the probe is
@@ -148,7 +144,7 @@ import argparse
 import re
 import sys
 from collections.abc import Callable
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NamedTuple
 
 import yaml
@@ -519,17 +515,29 @@ def _escapes_root(path: str) -> bool:
     """True when the text of a listed path leaves any repository root.
 
     The check asserts existence RELATIVE to the repository root; a path that
-    escapes would silently assert against the host filesystem instead. A path
-    that is absolute or climbs out with ``..`` is refused by its text here, before
-    the filesystem is asked about it.
+    escapes would silently assert against the host filesystem instead. The text
+    alone decides here, so such a path is refused before the filesystem is asked
+    about it. The path is read under the rules of both platforms. Under POSIX it
+    leaves a root when it is absolute or has a ``..`` component. Under Windows it
+    leaves a root when it names a drive, which a drive letter and a colon give
+    and so do the two leading backslashes of a UNC or device path; when it is
+    rooted, with a leading backslash; and when it has a ``..`` component, which
+    backslashes write. Each of those is an ordinary file name on POSIX. One rule
+    on every platform keeps a catalogue from carrying a path that means one
+    thing on the host that checks it and another on the host that opens it.
 
     What it does not catch: a path that leaves the root through a symbolic link,
     which its text does not show. ``check`` resolves each path that passes here
-    and refuses one that resolves outside the root. And a path that leaves a root
-    on Windows only, which this rule reads as POSIX.
+    and refuses one that resolves outside the root.
     """
-    posix = PurePosixPath(path)
-    return posix.is_absolute() or ".." in posix.parts
+    posix, windows = PurePosixPath(path), PureWindowsPath(path)
+    return (
+        posix.is_absolute()
+        or ".." in posix.parts
+        or bool(windows.drive)
+        or bool(windows.root)
+        or ".." in windows.parts
+    )
 
 
 def _reason(exc: OSError | ValueError) -> str:

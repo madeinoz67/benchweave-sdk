@@ -101,6 +101,16 @@ Arms:
   before #747, under ``code`` and under ``roots``. The two NUL pins hold the resolution
   to that: ``Path.resolve()`` raises ``ValueError`` for a NUL, where ``exists()``
   answered False;
+* a listed path that leaves a root on Windows is refused as escaping on every
+  platform. Each way a drive path can be written is there, with the drive-relative
+  ``C:x``, a UNC path, a device path, a path rooted with one backslash, and a ``..``
+  written with backslashes, at the start and after a directory. Then the drive path and
+  the UNC path where a file of that literal name stands in the tree, which a POSIX host
+  allows and Windows does not (AC-2 and the Windows-absolute form of AC-3 of #747).
+  Two pins hold the rule to the paths that leave, and each passes on the checker
+  before #747 too: a UNC path written with forward slashes was already absolute under
+  the POSIX rule, and a relative path written with backslashes is not refused by its
+  text;
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -118,8 +128,9 @@ on Windows. The #741 check is registered by tag, so it refuses a plain scalar th
 resolver types the same way. One arm holds that for a date. A plain number past the
 interpreter's limit on the digits in a string is refused by the same line, and no
 arm holds it: the limit is the interpreter's setting and not the loader's. The #747
-arms that plant a link skip where Windows withheld the privilege to make one. One of
-them is POSIX-only by its input: a link name with a line break.
+arms that plant a link skip where Windows withheld the privilege to make one. Two of
+them are POSIX-only by their input: a link name with a line break, and a file name with
+a colon and backslashes.
 """
 
 from __future__ import annotations
@@ -2387,3 +2398,117 @@ def test_a_root_holding_a_nul_is_refused_by_name() -> None:
     found = checker.problems(Path("a\x00b"))
     assert len(found) == 1, found
     assert found[0].startswith(f"cannot read {checker.CATALOGUE_RELPATH}: "), found[0]
+
+# --- AC-2 of #747: a path that leaves a root on Windows. The arms follow the constants
+# they read; the two pins close the group.
+
+#: A listed path that leaves a root on Windows. Before it: nothing, on any host. Each way
+#: a drive path can be written; the drive-relative ``C:x``, which has no separator after
+#: the colon and is relative to the current directory of that drive; a UNC path; a
+#: device path; a path rooted with one backslash and no drive; and a ``..`` written with
+#: backslashes, at the start and after a directory.
+LEAVES_ROOT_ON_WINDOWS = [
+    "C:\\Windows\\win.ini",
+    "C:/Windows/win.ini",
+    "c:/Windows/win.ini",
+    "C:Windows\\win.ini",
+    "\\\\server\\share\\file",
+    "\\\\?\\C:\\Windows\\win.ini",
+    "\\Windows\\win.ini",
+    "..\\Windows\\win.ini",
+    "src\\..\\..\\Windows\\win.ini",
+]
+
+LEAVES_ROOT_ON_WINDOWS_IDS = [
+    "drive-backslash",
+    "drive-forward-slash",
+    "drive-lower-case",
+    "drive-relative",
+    "unc",
+    "device",
+    "rooted-backslash",
+    "dotdot-backslash",
+    "dotdot-backslash-after-a-directory",
+]
+
+@pytest.mark.parametrize("listed", LEAVES_ROOT_ON_WINDOWS, ids=LEAVES_ROOT_ON_WINDOWS_IDS)
+def test_a_path_that_leaves_a_root_on_windows_is_refused_as_escaping_on_every_platform(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], listed: str
+) -> None:
+    """A red arm. At base the guard read the path as POSIX, under which none of these
+    leaves a root. On a POSIX host the checker then looked for a file of that name under
+    the root and reported the path as missing. On Windows ``root / listed`` is outside
+    the root, and the checker examined it on the host. On both, no line said that the
+    path leaves the root.
+
+    The arm plants nothing, so it asks the same on every host: the line is the
+    escaping one, and it is the only one. The guard reads a path under the rules of
+    both platforms, and ``dotdot-backslash`` holds the rule to that: ``os.path.relpath``
+    writes ``..`` between backslashes on Windows, and a rule that reads ``..`` only as a
+    POSIX component lets that path reach the filesystem.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _write_catalogue(root, {"demo": _entry(code=["src/demo/demo.py", listed])}, map_labels=["Demo"])
+    found = _refusals(root, capsys)
+    assert found == [f"path '{listed}' escapes the repository root."]
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a file name with a colon and backslashes does not exist on Windows",
+)
+@pytest.mark.parametrize("listed", ["C:\\Windows\\win.ini", "\\\\server\\share\\file"], ids=[
+    "drive",
+    "unc",
+])
+def test_a_windows_absolute_path_is_refused_where_it_names_a_file_in_the_tree(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], listed: str
+) -> None:
+    """A red arm, and the one that shows the defect on a POSIX host. The name is an
+    ordinary file name there, so the tree can hold a file of that name. At base the
+    checker found it and the run ended ``all present.``: a catalogue could carry a path
+    that leaves the root on Windows, and the job that reads the catalogue runs on POSIX.
+
+    The same path means a file outside the root on Windows, where the name cannot be a
+    file. There the arm above this one holds it.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _touch(root, listed)
+    assert (root / listed).is_file()
+    _write_catalogue(root, {"demo": _entry(code=["src/demo/demo.py", listed])}, map_labels=["Demo"])
+    found = _refusals(root, capsys)
+    assert found == [f"path '{listed}' escapes the repository root."]
+
+def test_a_relative_path_written_with_backslashes_is_not_refused_by_its_text(
+    tmp_path: Path,
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. The rule reads a
+    path under the rules of both platforms, and a backslash between two names leaves no
+    root under either. So the path is not refused as escaping.
+
+    What it is then depends on the host. On Windows it is ``src/demo.py``, which the tree
+    holds. On POSIX it is a file name of one piece, which the tree does not hold. It kills
+    a rule that refuses a path for holding a backslash.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _write_catalogue(
+        root, {"demo": _entry(code=["src/demo/demo.py", "src\\demo.py"])}, map_labels=["Demo"]
+    )
+    found = checker.problems(root)
+    assert found in ([], ["missing path 'src\\demo.py' (listed by `demo`)."]), found
+
+def test_a_unc_path_written_with_forward_slashes_was_already_absolute(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. A UNC path written
+    with forward slashes starts with a slash, so the rule for a POSIX-absolute path
+    already refused it, with the same line. So the arms for the Windows rules are in
+    backslashes: those are the spellings that reached the filesystem at base.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _write_catalogue(
+        root,
+        {"demo": _entry(code=["src/demo/demo.py", "//server/share/file"])},
+        map_labels=["Demo"],
+    )
+    found = _refusals(root, capsys)
+    assert found == ["path '//server/share/file' escapes the repository root."]
