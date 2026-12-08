@@ -111,6 +111,15 @@ Arms:
   before #747 too: a UNC path written with forward slashes was already absolute under
   the POSIX rule, and a relative path written with backslashes is not refused by its
   text;
+* the catalogue file is refused unread when it resolves outside the repository root:
+  as a link to an outside file, and under a parent directory that is such a link. A
+  catalogue that is a link to a file inside the root is still read (the
+  symbolic-link catalogue of AC-3 of #747);
+* the checker opens no file for content, on a tree where that would have no end. A
+  FIFO with no writer blocks a process that opens it for reading. One stands at the
+  target of a listed link that leaves the root, at the target of the catalogue, and
+  on a listed path of its own, and the real command returns from each under a time
+  limit. The first two are red arms for their lines, and the third is a pin;
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -128,9 +137,9 @@ on Windows. The #741 check is registered by tag, so it refuses a plain scalar th
 resolver types the same way. One arm holds that for a date. A plain number past the
 interpreter's limit on the digits in a string is refused by the same line, and no
 arm holds it: the limit is the interpreter's setting and not the loader's. The #747
-arms that plant a link skip where Windows withheld the privilege to make one. Two of
-them are POSIX-only by their input: a link name with a line break, and a file name with
-a colon and backslashes.
+arms that plant a link skip where Windows withheld the privilege to make one. Three of
+them are POSIX-only by their input: a file name with a colon and backslashes, a link name
+with a line break, and a FIFO.
 """
 
 from __future__ import annotations
@@ -138,6 +147,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
@@ -2512,3 +2522,124 @@ def test_a_unc_path_written_with_forward_slashes_was_already_absolute(
     )
     found = _refusals(root, capsys)
     assert found == ["path '//server/share/file' escapes the repository root."]
+
+# --- AC-3 of #747: the catalogue file. The issue's third case is the symbolic-link
+# catalogue; the last arm holds the fix to the two sentences the issue states.
+
+#: A catalogue that loads, and whose one entry lacks every field but its id. Read, it
+#: gives a problem line for each field it lacks. So a run that prints one of them
+#: read the file it sits in.
+AN_OUTSIDE_CATALOGUE = "entries:\n  - id: demo\n"
+
+@pytest.mark.parametrize("linked", ["file", "parent-directory"])
+def test_a_catalogue_that_resolves_outside_the_repository_is_refused_unread(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: str
+) -> None:
+    """A red arm: at base ``is_file()`` followed the link, the loader opened the target,
+    and the run printed the target's own problems. The catalogue put outside the root
+    loads and lacks its fields, so every line but the refusal shows that the target was
+    read.
+
+    ``parent-directory`` is the shape where the catalogue file itself is no link: the
+    directory above it is. The arm writes the catalogue through the link, which is what
+    a contribution that adds the link does.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    path = root / "docs" / "internal" / "primitives-catalogue.yaml"
+    if linked == "file":
+        target = outside / "catalogue.yaml"
+        _write_raw_catalogue(root, AN_OUTSIDE_CATALOGUE, ["Demo"]).rename(target)
+        _symlink(target, path)
+    else:
+        (root / "docs" / "internal").rename(outside / "internal")
+        _symlink(outside / "internal", root / "docs" / "internal", directory=True)
+        target = _write_raw_catalogue(root, AN_OUTSIDE_CATALOGUE, ["Demo"])
+    assert path.resolve() == target.resolve()
+    assert not target.resolve().is_relative_to(root.resolve())
+    assert target.read_text(encoding="utf-8") == AN_OUTSIDE_CATALOGUE
+    assert yaml.safe_load(AN_OUTSIDE_CATALOGUE) == {"entries": [{"id": "demo"}]}
+    found = _refusals(root, capsys)
+    assert found == [
+        f"cannot read {checker.CATALOGUE_RELPATH}: it resolves outside the repository root."
+    ]
+
+def test_a_catalogue_that_is_a_link_to_a_file_inside_the_repository_is_still_read(
+    tmp_path: Path,
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. It holds the
+    catalogue to the same rule as a listed path, which is where the file resolves. It
+    kills a check that refuses the catalogue file for being a link.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    path = _write_catalogue(root, {"demo": _entry()}, map_labels=["Demo"])
+    moved = path.parent.parent / "primitives.yaml"
+    path.rename(moved)
+    _symlink("../primitives.yaml", path)
+    assert path.is_symlink() and path.resolve() == moved.resolve()
+    assert checker.problems(root) == []
+    assert checker.main(["--root", str(root)]) == 0
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.mkfifo does not exist on Windows")
+@pytest.mark.parametrize(
+    "where", ["listed-link-outside", "catalogue-link-outside", "listed-inside"]
+)
+def test_the_checker_opens_no_file_for_content_even_where_a_link_resolves(
+    tmp_path: Path, where: str
+) -> None:
+    """Holds two sentences the issue of #747 states, which the fix has to leave true: the
+    checker reads no listed file, and it prints no content. After #747 no catalogue
+    target is read either.
+
+    A FIFO with no writer blocks a process that opens it for reading, and never lets it
+    go. One is put everywhere the checker could read from: at the target of a listed link
+    that leaves the root, at the target of the catalogue, and on a listed path of its own.
+    The real command runs in a process of its own and under a time limit, so a checker
+    that opened one fails the arm instead of hanging the suite. It kills a check that
+    reads a listed file, and one that reads the catalogue before it resolves the
+    catalogue's path.
+
+    ``listed-inside`` is a pin: the command passes it at base and here. The other two are
+    red arms for their lines, and the command returns from both at base too.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    fifo = outside / "pipe"
+    os.mkfifo(fifo)
+    if where == "listed-link-outside":
+        _symlink(fifo, root / "src/demo/pipe-link")
+        _write_catalogue(
+            root,
+            {"demo": _entry(code=["src/demo/demo.py", "src/demo/pipe-link"])},
+            map_labels=["Demo"],
+        )
+        code = 1
+        lines = ["path 'src/demo/pipe-link' escapes the repository root: it resolves outside it."]
+    elif where == "catalogue-link-outside":
+        path = _write_catalogue(root, {"demo": _entry()}, map_labels=["Demo"])
+        path.unlink()
+        _symlink(fifo, path)
+        code = 1
+        lines = [
+            f"cannot read {checker.CATALOGUE_RELPATH}: it resolves outside the repository root."
+        ]
+    else:
+        os.mkfifo(root / "src/demo/inside-pipe")
+        _write_catalogue(
+            root,
+            {"demo": _entry(code=["src/demo/demo.py", "src/demo/inside-pipe"])},
+            map_labels=["Demo"],
+        )
+        code = 0
+        lines = []
+    run = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(root)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert run.returncode == code, run.stderr
+    assert [line.removeprefix(PREFIX) for line in run.stderr.splitlines()] == lines
+    if code == 1:
+        assert run.stdout == "", run.stdout
+    else:
+        assert run.stdout.endswith(" paths, all present.\n"), run.stdout

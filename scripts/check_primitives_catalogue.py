@@ -45,23 +45,25 @@ line is printed, so no value can start a log line, and on a GitHub Actions
 runner none can start a workflow command.
 
 A path resolves outside the root when the path itself is a symbolic link to
-somewhere outside it, or when a directory on the way to it is. Each listed path
-that passes the text rule is resolved with ``Path.resolve()``, and the root is
-resolved the same way, so the paths are compared as one kind of path. A
-repository reached through a link is still its own root, and a link whose target
-is inside the repository passes. A listed path that resolves outside the root is
-refused before it is probed: it is not probed for existence and, under
-``roots``, not probed as a directory. Every probe that follows a resolution is
-made on the resolved path, so the link that was resolved is not followed a
-second time. Resolution follows a link to learn where it ends, and reads no
-content. Nothing in the checker opens a listed path, and the existence and
-directory probes ask only for a file's kind. On POSIX resolution asks the
-filesystem for the kind of each component on the way and reads each link's own
-target text. What it asks for on another platform is that platform's own. A
-line names a listed path as the catalogue lists it and never where it went, so a
-host path outside the checkout does not reach the log. A listed path that holds
-a NUL cannot be resolved, because ``Path.resolve()`` raises ``ValueError`` for
-it. That path is probed as it is listed, which answers that it is missing.
+somewhere outside it, or when a directory on the way to it is. The catalogue
+file and each listed path that passes the text rule are resolved with
+``Path.resolve()``, and the root is resolved the same way, so the paths are
+compared as one kind of path. A repository reached through a link is still its
+own root, and a link whose target is inside the repository passes. A path that
+resolves outside the root is refused before it is opened or probed: the
+catalogue is refused unread, and a listed path is not probed for existence and,
+under ``roots``, not probed as a directory. Every probe and every read that
+follows a resolution is made on the resolved path, so the link that was resolved
+is not followed a second time. Resolution follows a link to learn where it
+ends, and reads no content. Nothing in the checker opens a listed path, and the
+existence and directory probes ask only for a file's kind. On POSIX resolution
+asks the filesystem for the kind of each component on the way and reads each
+link's own target text. What it asks for on another platform is that platform's
+own. A line names a path as the catalogue lists it, or by its place in the
+repository, and never where it went: a host path outside the checkout does not
+reach the log. A listed path that holds a NUL cannot be resolved, because
+``Path.resolve()`` raises ``ValueError`` for it. That path is probed as it is
+listed, which answers that it is missing.
 
 An input the checker cannot examine is refused the same way instead of ending
 the run as a traceback: a root the filesystem will not answer for, such as one
@@ -124,14 +126,15 @@ What this does not catch, stated so the claim does not outrun it:
   builds its text, and neither is refused at the load. Where the checker reads the
   field, the typed refusal names the value the tag built, ``None`` as missing or
   empty; where it does not read the field, nothing does;
-* the catalogue file and the Architecture map. Each is read through its path as it
-  is given, and that path is not resolved first. One that is a symbolic link to a
-  file outside the root is read;
-* a tree that changes while the check runs. The probe is made on the resolved path,
-  so the link that was resolved is not followed a second time. A directory on a
-  resolved path that is replaced by a link between its resolution and the probe is
-  followed by the probe, which asks only whether the path exists and whether it is a
-  directory. The check holds no lock on the tree;
+* ``CLAUDE.md``. The Architecture map is read through the path as it is given, and
+  that path is not resolved first. A ``CLAUDE.md`` that is a symbolic link to a
+  file outside the root is read, and its rows reach the inventory lines;
+* a tree that changes while the check runs. Each probe and each read is made on
+  the resolved path, so the link that was resolved is not followed a second
+  time. A directory on a resolved path that is replaced by a link between its
+  resolution and the call that follows is followed by that call, which asks
+  whether a path exists, whether it is a directory, or reads the catalogue. The
+  check holds no lock on the tree;
 * a link whose target spells the root in another case, on a filesystem that
   ignores case. The resolved path and the resolved root are compared as text, so
   the link is refused as outside. Measured on macOS, where the volume ignores
@@ -555,19 +558,26 @@ def _reason(exc: OSError | ValueError) -> str:
 
 def check(root: Path) -> tuple[list[str], int, int]:
     """``(problems, entry count, listed-path count)`` for the catalogue under root."""
-    path = root / CATALOGUE_RELPATH
+    catalogue = root / CATALOGUE_RELPATH
     try:
         resolved_root = root.resolve()
+        resolved_catalogue = catalogue.resolve()
     except (OSError, ValueError) as exc:
         return ([f"cannot read {CATALOGUE_RELPATH}: {_reason(exc)}"], 0, 0)
+    if not resolved_catalogue.is_relative_to(resolved_root):
+        return (
+            [f"cannot read {CATALOGUE_RELPATH}: it resolves outside the repository root."],
+            0,
+            0,
+        )
     try:
-        is_file = path.is_file()
+        is_file = resolved_catalogue.is_file()
     except OSError as exc:
         return ([f"cannot read {CATALOGUE_RELPATH}: {_reason(exc)}"], 0, 0)
     if not is_file:
         return ([f"cannot read {CATALOGUE_RELPATH}: file missing"], 0, 0)
     try:
-        document = _load_yaml(path)
+        document = _load_yaml(resolved_catalogue)
     except (OSError, yaml.YAMLError) as exc:
         return ([f"{CATALOGUE_RELPATH}: not readable YAML: {exc}"], 0, 0)
     except UnicodeDecodeError as exc:
