@@ -26,9 +26,12 @@ This script asserts that:
   scalar (``2026-13-01``). It is refused at the load, as a value and as a key, and
   the line names the tag, the text and where it sits;
 * every ``roots`` path is an existing DIRECTORY, and every ``code``, ``docs``
-  or ``adrs`` path exists relative to the repository root. A listed path that is
-  absolute or climbs out with ``..`` is refused, so the assertion stays relative
-  to the root and never reaches the host filesystem;
+  or ``adrs`` path exists, each of them a path that resolves inside the
+  repository root. A listed path is refused before the filesystem is asked
+  whether it exists: by its text, when it is absolute or climbs out with
+  ``..``; and by where it resolves, when a symbolic link takes it outside the
+  root. The existence and directory assertions are made on a resolved path
+  that is inside the root, so neither follows a link out of it;
 * the entry set equals the subsystems ``CLAUDE.md``'s Architecture map declares.
   That is the code-host-derived arm of BP-0152 rule 8: the repository's own map
   is the source of truth for the block inventory, so a subsystem added to the
@@ -39,6 +42,25 @@ each is one physical line. A catalogue value can hold a line break or a
 character that cannot print. Both are written as an escape at the one place a
 line is printed, so no value can start a log line, and on a GitHub Actions
 runner none can start a workflow command.
+
+A path resolves outside the root when the path itself is a symbolic link to
+somewhere outside it, or when a directory on the way to it is. Each listed path
+that passes the text rule is resolved with ``Path.resolve()``, and the root is
+resolved the same way, so the paths are compared as one kind of path. A
+repository reached through a link is still its own root, and a link whose target
+is inside the repository passes. A listed path that resolves outside the root is
+refused before it is probed: it is not probed for existence and, under
+``roots``, not probed as a directory. Every probe that follows a resolution is
+made on the resolved path, so the link that was resolved is not followed a
+second time. Resolution follows a link to learn where it ends, and reads no
+content. Nothing in the checker opens a listed path, and the existence and
+directory probes ask only for a file's kind. On POSIX resolution asks the
+filesystem for the kind of each component on the way and reads each link's own
+target text. What it asks for on another platform is that platform's own. A
+line names a listed path as the catalogue lists it and never where it went, so a
+host path outside the checkout does not reach the log. A listed path that holds
+a NUL cannot be resolved, because ``Path.resolve()`` raises ``ValueError`` for
+it. That path is probed as it is listed, which answers that it is missing.
 
 An input the checker cannot examine is refused the same way instead of ending
 the run as a traceback: a root the filesystem will not answer for, such as one
@@ -100,7 +122,24 @@ What this does not catch, stated so the claim does not outrun it:
   the constructor's own refusal: ``!!null anything`` builds ``None`` and ``!!str``
   builds its text, and neither is refused at the load. Where the checker reads the
   field, the typed refusal names the value the tag built, ``None`` as missing or
-  empty; where it does not read the field, nothing does.
+  empty; where it does not read the field, nothing does;
+* the catalogue file and the Architecture map. Each is read through its path as it
+  is given, and that path is not resolved first. One that is a symbolic link to a
+  file outside the root is read;
+* a listed path that leaves a root on Windows only: one that starts with a drive
+  letter and a colon, or with two backslashes. The text rule reads the path as
+  POSIX, under which it is relative. Where the path then resolves outside the
+  root the resolution rule refuses it, and where it does not, on POSIX, it is
+  reported as a missing path;
+* a tree that changes while the check runs. The probe is made on the resolved path,
+  so the link that was resolved is not followed a second time. A directory on a
+  resolved path that is replaced by a link between its resolution and the probe is
+  followed by the probe, which asks only whether the path exists and whether it is a
+  directory. The check holds no lock on the tree;
+* a link whose target spells the root in another case, on a filesystem that
+  ignores case. The resolved path and the resolved root are compared as text, so
+  the link is refused as outside. Measured on macOS, where the volume ignores
+  case: the link and its target were one file, and the link was refused.
 """
 
 from __future__ import annotations
@@ -477,22 +516,46 @@ def _listed_paths(entries: tuple[Entry, ...]) -> dict[str, list[str]]:
 
 
 def _escapes_root(path: str) -> bool:
-    """True when a listed path is absolute or climbs out with ``..``.
+    """True when the text of a listed path leaves any repository root.
 
     The check asserts existence RELATIVE to the repository root; a path that
-    escapes would silently assert against the host filesystem instead.
+    escapes would silently assert against the host filesystem instead. A path
+    that is absolute or climbs out with ``..`` is refused by its text here, before
+    the filesystem is asked about it.
+
+    What it does not catch: a path that leaves the root through a symbolic link,
+    which its text does not show. ``check`` resolves each path that passes here
+    and refuses one that resolves outside the root. And a path that leaves a root
+    on Windows only, which this rule reads as POSIX.
     """
     posix = PurePosixPath(path)
     return posix.is_absolute() or ".." in posix.parts
+
+
+def _reason(exc: OSError | ValueError) -> str:
+    """The text a problem line carries for an exception a path probe raises.
+
+    An ``OSError`` names the file's absolute path in its own text, so the line takes
+    the filesystem's reason and not that. A ``ValueError``, which ``Path.resolve()``
+    raises for a path holding a NUL, has no reason of the filesystem's and names no
+    path: its own text is the line's.
+    """
+    if isinstance(exc, OSError):
+        return exc.strerror or str(exc)
+    return str(exc)
 
 
 def check(root: Path) -> tuple[list[str], int, int]:
     """``(problems, entry count, listed-path count)`` for the catalogue under root."""
     path = root / CATALOGUE_RELPATH
     try:
+        resolved_root = root.resolve()
+    except (OSError, ValueError) as exc:
+        return ([f"cannot read {CATALOGUE_RELPATH}: {_reason(exc)}"], 0, 0)
+    try:
         is_file = path.is_file()
     except OSError as exc:
-        return ([f"cannot read {CATALOGUE_RELPATH}: {exc.strerror or exc}"], 0, 0)
+        return ([f"cannot read {CATALOGUE_RELPATH}: {_reason(exc)}"], 0, 0)
     if not is_file:
         return ([f"cannot read {CATALOGUE_RELPATH}: file missing"], 0, 0)
     try:
@@ -512,27 +575,42 @@ def check(root: Path) -> tuple[list[str], int, int]:
         problems.append(f"duplicate entry id '{duplicate}'.")
     problems.extend(_inventory_problems(root, identifiers))
     listed = _listed_paths(entries)
+    resolved_inside: dict[str, Path] = {}
     for listed_path in listed:
         if _escapes_root(listed_path):
             problems.append(f"path '{listed_path}' escapes the repository root.")
             continue
+        candidate = root / listed_path
         try:
-            present = (root / listed_path).exists()
+            resolved = candidate.resolve()
+            inside = resolved.is_relative_to(resolved_root)
+            present = resolved.exists() if inside else False
+        except ValueError:
+            # The path holds a NUL. ``resolve()`` raises for it, where ``exists()`` and
+            # ``is_dir()`` answer False, and no link can stand in it. The path as listed
+            # is probed, and reported as missing.
+            resolved, inside, present = candidate, True, candidate.exists()
         except OSError as exc:
-            # Returns here rather than continuing: a root is examined again by
-            # the directory check below, and the same error would escape there.
             problems.append(
                 f"cannot examine path '{listed_path}'"
-                f" (listed by {_join(listed[listed_path])}): {exc.strerror or exc}."
+                f" (listed by {_join(listed[listed_path])}): {_reason(exc)}."
             )
             return (problems, len(entries), len(listed))
+        if not inside:
+            problems.append(
+                f"path '{listed_path}' escapes the repository root: it resolves outside it."
+            )
+            continue
+        resolved_inside[listed_path] = resolved
         if not present:
             problems.append(
                 f"missing path '{listed_path}' (listed by {_join(listed[listed_path])})."
             )
     for entry in entries:
         for listed_path in entry.roots:
-            if not (root / listed_path).is_dir():
+            if listed_path not in resolved_inside:
+                continue
+            if not resolved_inside[listed_path].is_dir():
                 problems.append(
                     f"root '{listed_path}' is not a directory (listed by `{entry.identifier}`)."
                 )

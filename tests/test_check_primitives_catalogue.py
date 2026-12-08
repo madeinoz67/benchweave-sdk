@@ -79,7 +79,28 @@ Arms:
   tag that fills, refused byte for byte as #733 refuses it; a valid tagged key; the
   plain loader's constructor table, which the check does not touch; a refusal the
   loader already makes; and a repeated key, named before a badly tagged key on a
-  later line. Each pin passes on the checker before #741 too (AC-3 and AC-4 of #741).
+  later line. Each pin passes on the checker before #741 too (AC-3 and AC-4 of #741);
+* a listed path that resolves outside the repository root is refused, where the text
+  of the path shows nothing: a link to a file outside the root, with an absolute
+  target and with a relative one that climbs with ``..``; a ``roots`` path that is a
+  link to a directory outside the root; a listed path under a directory that is such
+  a link; and a link to an outside target that does not exist, which is named as
+  escaping and not as missing (AC-1 of tracker benchweave#747);
+* a path the checker refuses is never probed against the filesystem: not by
+  ``exists()``, and under ``roots`` not by ``is_dir()``, which at base examined a
+  path it had already refused by its text. The new line holds to the one-line rule
+  (AC-4 of #747);
+* each listed path is probed under the resolved root. A root given as a link to the
+  tree was probed through that link at base, for every listed path;
+* the pins of AC-1, each of which passes on the checker before #747 too. A link whose
+  target is inside the root still passes, as a file, as a directory, as a path under
+  a linked directory, and as a root that is reached through a link. A link that points
+  inside the root at a target that does not exist is missing and not escaping. A
+  symlink loop, a listed path holding a NUL and a root holding a NUL are refused by
+  named lines and never as a traceback, and the listed path by the same lines as
+  before #747, under ``code`` and under ``roots``. The two NUL pins hold the resolution
+  to that: ``Path.resolve()`` raises ``ValueError`` for a NUL, where ``exists()``
+  answered False;
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -96,7 +117,9 @@ the unsearchable-root arm skips where POSIX mode bits do not hold: run as root, 
 on Windows. The #741 check is registered by tag, so it refuses a plain scalar the
 resolver types the same way. One arm holds that for a date. A plain number past the
 interpreter's limit on the digits in a string is refused by the same line, and no
-arm holds it: the limit is the interpreter's setting and not the loader's.
+arm holds it: the limit is the interpreter's setting and not the loader's. The #747
+arms that plant a link skip where Windows withheld the privilege to make one. One of
+them is POSIX-only by its input: a link name with a line break.
 """
 
 from __future__ import annotations
@@ -104,6 +127,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import sys
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -1991,3 +2015,375 @@ def test_a_repeated_key_is_named_before_a_tag_that_cannot_fill(
     each occurrence. It kills a check that refuses while composing, ahead of the scan."""
     text = RAW_METADATA + "y: 1\ny: 2\n!!bool maybe: z\n" + _raw_entry()
     _repeated_key_line(tmp_path, capsys, load, named, text, "'y'", ("y: 1", "y: 2"), None)
+
+
+
+
+# --- Tracker benchweave#747: a path that resolves outside the repository root. They
+# append after the #741 pins, for the same reason.
+
+
+
+def _repo_and_outside(tmp_path: Path) -> tuple[Path, Path]:
+    """A clean demo tree, and an empty directory outside it.
+
+    The tree stands at ``tmp_path/repo`` and the directory at ``tmp_path/outside``,
+    beside the root and not under it. A link that leaves the repository points into
+    that directory, so an arm plants its whole input inside the test's own temporary
+    directory and needs nothing from the host.
+    """
+    root, outside = tmp_path / "repo", tmp_path / "outside"
+    _touch_demo_tree(root)
+    outside.mkdir()
+    return root, outside
+
+def _symlink(target: Path | str, name: Path, directory: bool = False) -> None:
+    """A symbolic link at ``name`` that points at ``target``.
+
+    Skips the arm only where Windows withheld the privilege to make one, its error
+    1314: a user without the privilege, and a process outside Developer Mode. Any
+    other failure is the arm's own and is left to fail.
+    """
+    try:
+        os.symlink(target, name, target_is_directory=directory)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip(f"this process may not create a symbolic link: {exc}")
+        raise
+
+def _record_probes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """``(method, path)`` for each call the checker makes of ``Path.exists``, ``Path.is_dir``
+    and ``Path.is_file`` after this returns.
+
+    ``Path.resolve`` is not recorded. To resolve a path is the first thing the checker
+    must do with a listed one, and the three probes are what it must not do with a path
+    it refuses.
+    """
+    probes: list[tuple[str, str]] = []
+
+    def spied(name: str, original: Callable[..., object]) -> Callable[..., object]:
+        def probe(self: Path, *args: object, **kwargs: object) -> object:
+            probes.append((name, str(self)))
+            return original(self, *args, **kwargs)
+
+        return probe
+
+    for name in ("exists", "is_dir", "is_file"):
+        monkeypatch.setattr(Path, name, spied(name, getattr(Path, name)))
+    return probes
+
+# --- AC-1 of tracker benchweave#747: a listed path that resolves outside the repository
+# root. Each arm here is a red arm at base.
+
+@pytest.mark.parametrize("target", ["absolute", "relative"])
+def test_a_listed_path_that_is_a_link_to_an_outside_file_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], target: str
+) -> None:
+    """A red arm: at base ``exists()`` followed the link, the file was there, and the run
+    ended ``all present.`` Nothing in the text of ``src/demo/alias.py`` shows where it
+    goes, so the refusal can come only from where the path resolves.
+
+    ``relative`` is the shape no reader of the catalogue sees: the link's target climbs
+    with ``..``, and the listed path does not. The arm proves its input by resolving the
+    link to the file outside the root before the run.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    file = outside / "demo.py"
+    file.touch()
+    pointed = file if target == "absolute" else os.path.relpath(file, root / "src/demo")
+    _symlink(pointed, root / "src/demo/alias.py")
+    assert (root / "src/demo/alias.py").resolve() == file.resolve()
+    assert not file.resolve().is_relative_to(root.resolve())
+    _write_catalogue(
+        root, {"demo": _entry(code=["src/demo/demo.py", "src/demo/alias.py"])}, map_labels=["Demo"]
+    )
+    found = _refusals(root, capsys)
+    assert found == [
+        "path 'src/demo/alias.py' escapes the repository root: it resolves outside it."
+    ]
+
+def test_a_root_that_is_a_link_to_an_outside_directory_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A red arm: at base the link answered True to ``exists()`` and to ``is_dir()``, and
+    the run ended ``all present.``
+
+    The refusal is the only line. A root refused here is not examined as a directory
+    afterwards, so no ``is not a directory`` line follows it.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    (outside / "demo").mkdir()
+    _symlink(outside / "demo", root / "src/linked-out", directory=True)
+    assert (root / "src/linked-out").resolve() == (outside / "demo").resolve()
+    _write_catalogue(
+        root, {"demo": _entry(roots=["src/demo/", "src/linked-out/"])}, map_labels=["Demo"]
+    )
+    found = _refusals(root, capsys)
+    assert found == [
+        "path 'src/linked-out/' escapes the repository root: it resolves outside it."
+    ]
+
+def test_a_listed_path_under_a_directory_linked_outside_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A red arm: at base neither listed path was a link. The directory on the way was,
+    and the run ended ``all present.`` A check that asks only whether the listed path
+    itself is a link passes both.
+
+    Each listed path is named, in the order the entry lists them, and the root is not
+    examined as a directory afterwards.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    (outside / "demo").mkdir()
+    (outside / "demo" / "demo.py").touch()
+    (root / "src/demo/demo.py").unlink()
+    (root / "src/demo").rmdir()
+    _symlink(outside / "demo", root / "src/demo", directory=True)
+    assert (root / "src/demo").is_symlink()
+    assert (root / "src/demo/demo.py").resolve() == (outside / "demo" / "demo.py").resolve()
+    _write_catalogue(root, {"demo": _entry()}, map_labels=["Demo"])
+    found = _refusals(root, capsys)
+    assert found == [
+        "path 'src/demo/' escapes the repository root: it resolves outside it.",
+        "path 'src/demo/demo.py' escapes the repository root: it resolves outside it.",
+    ]
+
+def test_a_link_to_an_outside_target_that_does_not_exist_is_refused_as_escaping(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A red arm: at base the line was the missing-path one. A link whose target is
+    missing points somewhere, and this one points out of the root. The line names that,
+    and not only that nothing was there.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    _symlink(outside / "not-there.py", root / "src/demo/dangling.py")
+    assert not (outside / "not-there.py").exists()
+    assert not (root / "src/demo/dangling.py").resolve().is_relative_to(root.resolve())
+    _write_catalogue(
+        root,
+        {"demo": _entry(code=["src/demo/demo.py", "src/demo/dangling.py"])},
+        map_labels=["Demo"],
+    )
+    found = _refusals(root, capsys)
+    assert found == [
+        "path 'src/demo/dangling.py' escapes the repository root: it resolves outside it."
+    ]
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a link name with a line break and a colon does not exist on Windows",
+)
+def test_a_path_that_resolves_outside_and_holds_a_line_break_cannot_start_a_workflow_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Holds the line ``path '{listed_path}' escapes the repository root: it resolves
+    outside it.`` to the one-line rule at the print site. The path is a link to a file
+    outside the root, and its name holds a line break and then a workflow command. A red
+    arm: at base the link existed, so no line was printed at all.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    file = outside / "demo.py"
+    file.touch()
+    listed = f"src/demo/alias\n{ANNOTATION}.py"
+    _symlink(file, root / listed)
+    assert (root / listed).resolve() == file.resolve()
+    _write_catalogue(
+        root, {"demo": _entry(code=["src/demo/demo.py", listed])}, map_labels=["Demo"]
+    )
+    found = _refusals(root, capsys)
+    assert found == [
+        "path 'src/demo/alias\\n" + ANNOTATION + ".py' escapes the repository root: "
+        "it resolves outside it."
+    ]
+
+@pytest.mark.parametrize("kind", ["link", "absolute", "dotdot"])
+def test_a_path_the_checker_refuses_is_never_probed_against_the_filesystem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A red arm, by what it asserts and not by a line. At base the checker refused
+    ``absolute`` and ``dotdot`` by their text and then asked ``is_dir()`` about them
+    anyway: the directory check read every ``roots`` path, refused or not. For ``link``
+    it refused nothing, and asked ``exists()`` and ``is_dir()``.
+
+    The arm records each probe while the checker runs. No probe may resolve outside the
+    root, and the refused path may not be probed at all. The paths that pass are probed,
+    which shows that the record holds the checker's own calls.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    (outside / "demo").mkdir()
+    if kind == "link":
+        _symlink(outside / "demo", root / "src/linked-out", directory=True)
+        listed = "src/linked-out/"
+        line = f"path '{listed}' escapes the repository root: it resolves outside it."
+    else:
+        if kind == "absolute":
+            listed = str(outside / "demo")
+        else:
+            listed = os.path.relpath(outside / "demo", root)
+            assert listed.startswith("..")
+        line = f"path '{listed}' escapes the repository root."
+    _write_catalogue(root, {"demo": _entry(roots=["src/demo/", listed])}, map_labels=["Demo"])
+    resolved_root, refused = root.resolve(), (root / listed).resolve()
+    assert not refused.is_relative_to(resolved_root)
+    probes = _record_probes(monkeypatch)
+    found = checker.problems(root)
+    made = {(name, Path(path).resolve()) for name, path in probes}
+    for name, path in made:
+        if path.is_relative_to(tmp_path.resolve()):
+            assert path.is_relative_to(resolved_root), f"{name}() was asked about {path}"
+    assert not [probe for probe in made if probe[1] == refused], made
+    assert ("exists", (root / "src/demo/demo.py").resolve()) in made, made
+    assert found == [line]
+
+def test_each_listed_path_is_probed_under_the_resolved_root_and_not_through_a_link_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A red arm: at base the probe was made on the path as listed, under the root as it
+    was given. The root here is a link to the tree, so every probe went through the link.
+
+    After the resolution each listed path is probed under the resolved root. The link
+    that was resolved is not on the way to the probe, so a link replaced after its
+    resolution is not what the probe reads. It kills a probe of the path as listed,
+    which follows a link a second time.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _write_catalogue(root, {"demo": _entry()}, map_labels=["Demo"])
+    alias = tmp_path / "alias-to-the-root"
+    _symlink(root, alias, directory=True)
+    assert alias.is_symlink() and alias.resolve() == root.resolve()
+    probes = _record_probes(monkeypatch)
+    assert checker.problems(alias) == []
+    listed = [path for name, path in probes if name in ("exists", "is_dir")]
+    assert len(listed) == 5, probes
+    assert not [path for path in listed if path.startswith(str(alias))], listed
+    assert all(Path(path).is_relative_to(root.resolve()) for path in listed), listed
+
+
+
+# --- The pins. Each passes on the checker before #747 too, and holds the resolution to
+# the paths that leave the root: none is red evidence for the defect.
+
+def test_a_link_whose_target_is_inside_the_repository_still_passes(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. It holds that a
+    path is judged by where it resolves and not by whether a link is on the way: a file
+    through a relative link, a path under a linked directory, and that directory as a
+    root. The link's target climbs with ``..`` and stays inside. It kills a check that
+    refuses every symbolic link, and one that reads ``..`` in a link's target as an
+    escape.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _symlink("../adr/0001-demo.md", root / "docs/internal/alias.md")
+    _symlink("demo", root / "src/linked", directory=True)
+    assert (root / "docs/internal/alias.md").resolve() == (
+        root / "docs/adr/0001-demo.md"
+    ).resolve()
+    _write_catalogue(
+        root,
+        {
+            "demo": _entry(
+                roots=["src/demo/", "src/linked/"],
+                code=["src/demo/demo.py", "src/linked/demo.py"],
+                docs=["docs/internal/invariants.md", "docs/internal/alias.md"],
+            )
+        },
+        map_labels=["Demo"],
+    )
+    assert checker.problems(root) == []
+    assert checker.main(["--root", str(root)]) == 0
+
+def test_a_dangling_link_whose_target_is_inside_the_repository_is_missing_not_escaping(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. It holds that the
+    line for a link is decided by where the link points. This one points inside the
+    root, at a file that is not there, and it is named as missing. It kills a check that
+    names every dangling link as escaping.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _symlink("not-there.md", root / "docs/internal/alias.md")
+    assert (root / "docs/internal/alias.md").resolve() == (
+        root / "docs/internal/not-there.md"
+    ).resolve()
+    _write_catalogue(
+        root,
+        {"demo": _entry(docs=["docs/internal/invariants.md", "docs/internal/alias.md"])},
+        map_labels=["Demo"],
+    )
+    found = _refusals(root, capsys)
+    assert found == ["missing path 'docs/internal/alias.md' (listed by `demo`)."]
+
+def test_a_root_reached_through_a_link_is_still_its_own_root(tmp_path: Path) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. The root is given
+    as a link to the tree, so the root as given and the root as resolved are two
+    spellings of one directory. Every listed path resolves to the second. It kills a
+    comparison of a resolved path against the root as it was given, which on such a root
+    refuses every listed path.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _write_catalogue(root, {"demo": _entry()}, map_labels=["Demo"])
+    alias = tmp_path / "alias-to-the-root"
+    _symlink(root, alias, directory=True)
+    assert alias.is_symlink() and alias.resolve() == root.resolve()
+    assert checker.problems(alias) == []
+    assert checker.main(["--root", str(alias)]) == 0
+
+@pytest.mark.parametrize(
+    ("field", "lines"),
+    [
+        ("code", ["missing path 'a\\x00b' (listed by `demo`)."]),
+        (
+            "roots",
+            [
+                "missing path 'a\\x00b' (listed by `demo`).",
+                "root 'a\\x00b' is not a directory (listed by `demo`).",
+            ],
+        ),
+    ],
+)
+def test_a_listed_path_holding_a_nul_is_still_reported_as_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], field: str, lines: list[str]
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too, and it holds the
+    lines to what they were. ``exists()`` answers False for the path and ``is_dir()``
+    answers False too, so under ``roots`` two lines name it.
+
+    ``Path.resolve()`` raises ``ValueError`` for the same path, which is not an
+    ``OSError``. The arm is red against a resolution that lets the exception leave the
+    checker, and against one that reports the path by another line.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    record = _entry()
+    record[field] = [*record[field], "a\x00b"]
+    _write_catalogue(root, {"demo": record}, map_labels=["Demo"])
+    found = _refusals(root, capsys)
+    assert found == lines
+
+def test_a_symlink_loop_is_refused_by_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. A link that points
+    at itself is refused by one named line, and the run does not end as a traceback
+    before it or after it. The line is not held to one of the two: resolution and the
+    probe answer for a loop as each answers.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _symlink("loop.py", root / "src/demo/loop.py")
+    _write_catalogue(
+        root, {"demo": _entry(code=["src/demo/demo.py", "src/demo/loop.py"])}, map_labels=["Demo"]
+    )
+    found = _refusals(root, capsys)
+    assert len(found) == 1, found
+    assert found[0].startswith(
+        ("missing path 'src/demo/loop.py'", "cannot examine path 'src/demo/loop.py'")
+    ), found[0]
+
+def test_a_root_holding_a_nul_is_refused_by_name() -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. Such a root
+    reaches ``check`` from a caller and not from the command line. At base the probe for
+    the catalogue file answered False and the line said the file was missing.
+    ``Path.resolve()`` raises ``ValueError`` for the root, so the arm holds the run to
+    one named line and is red against a resolution that lets the exception leave.
+    """
+    found = checker.problems(Path("a\x00b"))
+    assert len(found) == 1, found
+    assert found[0].startswith(f"cannot read {checker.CATALOGUE_RELPATH}: "), found[0]
