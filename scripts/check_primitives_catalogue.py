@@ -36,7 +36,8 @@ This script asserts that:
 * the entry set equals the subsystems ``CLAUDE.md``'s Architecture map declares.
   That is the code-host-derived arm of BP-0152 rule 8: the repository's own map
   is the source of truth for the block inventory, so a subsystem added to the
-  map without an entry, or an entry with no map row, reddens.
+  map without an entry, or an entry with no map row, reddens. The map is held to
+  the rule every listed path is under (below).
 
 Refusals print one ``primitives_catalogue:`` line per problem and exit 1, and
 each is one physical line. A catalogue value can hold a line break or a
@@ -46,24 +47,24 @@ runner none can start a workflow command.
 
 A path resolves outside the root when the path itself is a symbolic link to
 somewhere outside it, or when a directory on the way to it is. The catalogue
-file and each listed path that passes the text rule are resolved with
-``Path.resolve()``, and the root is resolved the same way, so the paths are
-compared as one kind of path. A repository reached through a link is still its
-own root, and a link whose target is inside the repository passes. A path that
-resolves outside the root is refused before it is opened or probed: the
-catalogue is refused unread, and a listed path is not probed for existence and,
-under ``roots``, not probed as a directory. Every probe and every read that
-follows a resolution is made on the resolved path, so the link that was resolved
-is not followed a second time. Resolution follows a link to learn where it
-ends, and reads no content. Nothing in the checker opens a listed path, and the
-existence and directory probes ask only for a file's kind. On POSIX resolution
-asks the filesystem for the kind of each component on the way and reads each
-link's own target text. What it asks for on another platform is that platform's
-own. A line names a path as the catalogue lists it, or by its place in the
-repository, and never where it went: a host path outside the checkout does not
-reach the log. A listed path that holds a NUL cannot be resolved, because
-``Path.resolve()`` raises ``ValueError`` for it. That path is probed as it is
-listed, which answers that it is missing.
+file, the Architecture map and each listed path that passes the text rule are
+resolved with ``Path.resolve()``, and the root is resolved the same way, so the
+paths are compared as one kind of path. A repository reached through a link is
+still its own root, and a link whose target is inside the repository passes. A
+path that resolves outside the root is refused before it is opened or probed:
+the catalogue and the map are refused unread, and a listed path is not probed
+for existence and, under ``roots``, not probed as a directory. Every probe and
+every read that follows a resolution is made on the resolved path, so the link
+that was resolved is not followed a second time. Resolution follows a link to
+learn where it ends, and reads no content. Nothing in the checker opens a
+listed path, and the existence and directory probes ask only for a file's kind.
+On POSIX resolution asks the filesystem for the kind of each component on the
+way and reads each link's own target text. What it asks for on another platform
+is that platform's own. A line names a path as the catalogue lists it, or by
+its place in the repository, and never where it went: a host path outside the
+checkout does not reach the log. A listed path that holds a NUL cannot be
+resolved, because ``Path.resolve()`` raises ``ValueError`` for it. That path is
+probed as it is listed, which answers that it is missing.
 
 An input the checker cannot examine is refused the same way instead of ending
 the run as a traceback: a root the filesystem will not answer for, such as one
@@ -126,15 +127,12 @@ What this does not catch, stated so the claim does not outrun it:
   builds its text, and neither is refused at the load. Where the checker reads the
   field, the typed refusal names the value the tag built, ``None`` as missing or
   empty; where it does not read the field, nothing does;
-* ``CLAUDE.md``. The Architecture map is read through the path as it is given, and
-  that path is not resolved first. A ``CLAUDE.md`` that is a symbolic link to a
-  file outside the root is read, and its rows reach the inventory lines;
 * a tree that changes while the check runs. Each probe and each read is made on
   the resolved path, so the link that was resolved is not followed a second
   time. A directory on a resolved path that is replaced by a link between its
   resolution and the call that follows is followed by that call, which asks
-  whether a path exists, whether it is a directory, or reads the catalogue. The
-  check holds no lock on the tree;
+  whether a path exists, whether it is a directory, or reads the catalogue or
+  the map. The check holds no lock on the tree;
 * a link whose target spells the root in another case, on a filesystem that
   ignores case. The resolved path and the resolved root are compared as text, so
   the link is refused as outside. Measured on macOS, where the volume ignores
@@ -449,8 +447,8 @@ def _slugify(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", label.strip().lower()).strip("-")
 
 
-def _expected_blocks(root: Path) -> tuple[str, ...] | None:
-    """The subsystems ``CLAUDE.md``'s Architecture map declares, or ``None``.
+def _expected_blocks(map_path: Path) -> tuple[str, ...] | None:
+    """The subsystems the Architecture map in the file at ``map_path`` declares, or ``None``.
 
     ``None`` means the file or the heading is absent, so the inventory arm has no
     source to compare against and abstains. A heading that is present but
@@ -458,7 +456,7 @@ def _expected_blocks(root: Path) -> tuple[str, ...] | None:
     is a problem too: it raises ``UnicodeDecodeError``, which the caller names.
     """
     try:
-        text = (root / MAP_RELPATH).read_text(encoding="utf-8")
+        text = map_path.read_text(encoding="utf-8")
     except OSError:
         return None
     lines = text.splitlines()
@@ -483,9 +481,21 @@ def _expected_blocks(root: Path) -> tuple[str, ...] | None:
 
 
 def _inventory_problems(root: Path, identifiers: list[str]) -> list[str]:
-    """Problems where the catalogue's entry set and the Architecture map differ."""
+    """Problems where the catalogue's entry set and the Architecture map differ.
+
+    The map is held to the rule every listed path is under. It is resolved with the
+    root, and one that resolves outside the root is refused unread. One that
+    resolves inside is read at the path it resolved to.
+    """
     try:
-        expected = _expected_blocks(root)
+        resolved_map = (root / MAP_RELPATH).resolve()
+        inside = resolved_map.is_relative_to(root.resolve())
+    except (OSError, ValueError) as exc:
+        return [f"cannot read {MAP_RELPATH}: {_reason(exc)}"]
+    if not inside:
+        return [f"cannot read {MAP_RELPATH}: it resolves outside the repository root."]
+    try:
+        expected = _expected_blocks(resolved_map)
     except UnicodeDecodeError as exc:
         return [f"{MAP_RELPATH}: not UTF-8 text: {exc}"]
     if expected is None:

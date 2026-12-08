@@ -117,9 +117,19 @@ Arms:
   symbolic-link catalogue of AC-3 of #747);
 * the checker opens no file for content, on a tree where that would have no end. A
   FIFO with no writer blocks a process that opens it for reading. One stands at the
-  target of a listed link that leaves the root, at the target of the catalogue, and
-  on a listed path of its own, and the real command returns from each under a time
-  limit. The first two are red arms for their lines, and the third is a pin;
+  target of a listed link that leaves the root, at the target of the catalogue, at
+  the target of the map, and on a listed path of its own, and the real command
+  returns from each under a time limit. The first three are red arms for their
+  lines, and the fourth is a pin;
+* each file the checker reads, the catalogue and the Architecture map, is opened
+  under the resolved root. A root given as a link to the tree had both read through
+  that link at base;
+* the Architecture map is refused unread when it resolves outside the repository
+  root, as a link to an outside file. A map that is a link to a file inside the
+  root is still read. This is the scope extension of the pull request for #747.
+  The issue does not name the map. It was measured at base that a map which is a
+  link to an outside file is read, and that the subsystems of that file reach the
+  inventory lines.
 
 What it does not catch, stated so the claim does not outrun it: whether an entry
 still describes the code it points at, and whether a listed decision record is
@@ -2072,13 +2082,16 @@ def _symlink(target: Path | str, name: Path, directory: bool = False) -> None:
             pytest.skip(f"this process may not create a symbolic link: {exc}")
         raise
 
-def _record_probes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """``(method, path)`` for each call the checker makes of ``Path.exists``, ``Path.is_dir``
-    and ``Path.is_file`` after this returns.
+def _record_probes(
+    monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...] = ("exists", "is_dir", "is_file")
+) -> list[tuple[str, str]]:
+    """``(method, path)`` for each call the checker makes of the ``Path`` methods in
+    ``names`` after this returns.
 
-    ``Path.resolve`` is not recorded. To resolve a path is the first thing the checker
-    must do with a listed one, and the three probes are what it must not do with a path
-    it refuses.
+    By default the three probes: ``Path.exists``, ``Path.is_dir`` and ``Path.is_file``.
+    ``Path.resolve`` is not among them and is never recorded. To resolve a path is the
+    first thing the checker must do with a listed one, and the probes are what it must
+    not do with a path it refuses.
     """
     probes: list[tuple[str, str]] = []
 
@@ -2089,7 +2102,7 @@ def _record_probes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
 
         return probe
 
-    for name in ("exists", "is_dir", "is_file"):
+    for name in names:
         monkeypatch.setattr(Path, name, spied(name, getattr(Path, name)))
     return probes
 
@@ -2581,25 +2594,32 @@ def test_a_catalogue_that_is_a_link_to_a_file_inside_the_repository_is_still_rea
 
 @pytest.mark.skipif(sys.platform == "win32", reason="os.mkfifo does not exist on Windows")
 @pytest.mark.parametrize(
-    "where", ["listed-link-outside", "catalogue-link-outside", "listed-inside"]
+    "where",
+    [
+        "listed-link-outside",
+        "catalogue-link-outside",
+        "map-link-outside",
+        "listed-inside",
+    ],
 )
 def test_the_checker_opens_no_file_for_content_even_where_a_link_resolves(
     tmp_path: Path, where: str
 ) -> None:
     """Holds two sentences the issue of #747 states, which the fix has to leave true: the
     checker reads no listed file, and it prints no content. After #747 no catalogue
-    target is read either.
+    target is read either, and no target of the Architecture map.
 
     A FIFO with no writer blocks a process that opens it for reading, and never lets it
     go. One is put everywhere the checker could read from: at the target of a listed link
-    that leaves the root, at the target of the catalogue, and on a listed path of its own.
-    The real command runs in a process of its own and under a time limit, so a checker
-    that opened one fails the arm instead of hanging the suite. It kills a check that
-    reads a listed file, and one that reads the catalogue before it resolves the
-    catalogue's path.
+    that leaves the root, at the target of the catalogue, at the target of the map, and on
+    a listed path of its own. The real command runs in a process of its own and under a
+    time limit, so a checker that opened one fails the arm instead of hanging the suite.
+    It kills a check that reads a listed file, and one that reads the catalogue or the
+    map before it resolves that file's path.
 
-    ``listed-inside`` is a pin: the command passes it at base and here. The other two are
-    red arms for their lines, and the command returns from both at base too.
+    ``listed-inside`` is a pin: the command passes it at base and here. The other three
+    are red arms for their lines. The command returns from the first two at base too.
+    From ``map-link-outside`` it does not: at base the map is read.
     """
     root, outside = _repo_and_outside(tmp_path)
     fifo = outside / "pipe"
@@ -2621,6 +2641,12 @@ def test_the_checker_opens_no_file_for_content_even_where_a_link_resolves(
         lines = [
             f"cannot read {checker.CATALOGUE_RELPATH}: it resolves outside the repository root."
         ]
+    elif where == "map-link-outside":
+        _write_catalogue(root, {"demo": _entry()}, map_labels=["Demo"])
+        (root / "CLAUDE.md").unlink()
+        _symlink(fifo, root / "CLAUDE.md")
+        code = 1
+        lines = ["cannot read CLAUDE.md: it resolves outside the repository root."]
     else:
         os.mkfifo(root / "src/demo/inside-pipe")
         _write_catalogue(
@@ -2643,3 +2669,77 @@ def test_the_checker_opens_no_file_for_content_even_where_a_link_resolves(
         assert run.stdout == "", run.stdout
     else:
         assert run.stdout.endswith(" paths, all present.\n"), run.stdout
+
+
+
+# --- The scope extension of #747: the Architecture map. The issue does not name it.
+# Its two cases are the fifth and sixth of AC-3 in the pull request, and they are
+# labelled there as the extension.
+
+def test_each_file_the_checker_reads_is_opened_under_the_resolved_root_and_not_through_a_link_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A red arm: at base the catalogue was opened, and the Architecture map read, through
+    the root as it was given. The root here is a link to the tree, so both reads went
+    through the link.
+
+    The checker reads two files, the catalogue and the map, and no more. After the
+    resolution each is read under the resolved root. The link that was resolved is not
+    on the way to the read, so a link replaced after its resolution is not what the
+    checker reads. It kills a read of either file through the path as given.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _write_catalogue(root, {"demo": _entry()}, map_labels=["Demo"])
+    alias = tmp_path / "alias-to-the-root"
+    _symlink(root, alias, directory=True)
+    assert alias.is_symlink() and alias.resolve() == root.resolve()
+    reads = _record_probes(monkeypatch, ("open", "read_text"))
+    assert checker.problems(alias) == []
+    opened = {path for _name, path in reads}
+    assert opened == {
+        str(root.resolve() / checker.CATALOGUE_RELPATH),
+        str(root.resolve() / checker.MAP_RELPATH),
+    }, reads
+    assert not [path for path in opened if path.startswith(str(alias))], opened
+
+def test_a_map_that_is_a_link_to_an_outside_file_is_refused_unread(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A red arm, and one beyond the cases the issue names. The map was read through the
+    path as it was given, so at base the subsystems of a file outside the repository
+    reached the inventory lines. The catalogue is a trust surface because an entry can
+    point an agent outside the checkout, and the map has the same property.
+
+    The map put outside the root names one subsystem the catalogue has no entry for, so
+    each line but the refusal shows that the file was read.
+    """
+    root, outside = _repo_and_outside(tmp_path)
+    _write_catalogue(root, {"demo": _entry()}, map_labels=["Demo"])
+    (root / "CLAUDE.md").unlink()
+    _write_map(outside, ["FromOutsideMap"])
+    _symlink(outside / "CLAUDE.md", root / "CLAUDE.md")
+    assert (root / "CLAUDE.md").resolve() == (outside / "CLAUDE.md").resolve()
+    assert not (outside / "CLAUDE.md").resolve().is_relative_to(root.resolve())
+    found = _refusals(root, capsys)
+    assert found == ["cannot read CLAUDE.md: it resolves outside the repository root."]
+
+def test_a_map_that_is_a_link_to_a_file_inside_the_repository_is_still_read(
+    tmp_path: Path,
+) -> None:
+    """A pin, not a red arm: it passes on the checker before #747 too. It holds the map to
+    the same rule as a listed path, which is where the file resolves. The map the link
+    points at names a subsystem the catalogue has no entry for, so the inventory lines
+    show that the file was read. It kills a check that refuses the map for being a link.
+    """
+    root, _outside = _repo_and_outside(tmp_path)
+    _write_catalogue(root, {"demo": _entry()}, map_labels=["Other"])
+    (root / "CLAUDE.md").rename(root / "map.md")
+    _symlink("map.md", root / "CLAUDE.md")
+    assert (root / "CLAUDE.md").is_symlink()
+    assert (root / "CLAUDE.md").resolve() == (root / "map.md").resolve()
+    found = checker.problems(root)
+    assert found == [
+        "CLAUDE.md names subsystem 'other' with no catalogue entry.",
+        "catalogue entry 'demo' has no CLAUDE.md Architecture map row.",
+    ]
+
