@@ -1,0 +1,117 @@
+formula = "delivery"
+description = "Delivery pipeline stages for one top-level GitHub issue: triage, design, human gates, build, review lanes, fold and docs."
+version = 1
+type = "workflow"
+phase = "liquid"
+
+[vars.issue]
+description = "Top-level GitHub issue number"
+required = true
+pattern = "^[0-9]+$"
+
+[vars.title]
+description = "Top-level GitHub issue title"
+required = true
+
+[vars.repo]
+description = "Repository as owner/name"
+required = true
+pattern = "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+
+[vars.size]
+description = "Triage size"
+enum = ["S", "M", "L"]
+default = "M"
+
+[vars.risk]
+description = "Triage risk"
+enum = ["low", "med", "high"]
+default = "med"
+
+[[steps]]
+id = "triage"
+title = "triage: {{repo}}#{{issue}} {{title}}"
+description = "Classify, dedupe, size, risk, acceptance criteria, route. Close with the schema v1 block on the epic."
+type = "task"
+priority = 2
+labels = ["stage:triage"]
+
+[[steps]]
+id = "architect"
+title = "architect: design {{repo}}#{{issue}}"
+description = "Turn the triaged issue into an ADR. Size M+ or risk high only."
+type = "decision"
+priority = 2
+labels = ["stage:architect"]
+needs = ["triage"]
+
+[[steps]]
+id = "gate1"
+title = "human gate 1: ADR accepted for {{repo}}#{{issue}}"
+description = "Owner accepts the design-level ADR. Close the gate to release the coder."
+type = "gate"
+labels = ["stage:gate1"]
+needs = ["architect"]
+
+[steps.gate]
+type = "human"
+
+[[steps]]
+id = "coder"
+title = "coder: build {{repo}}#{{issue}}"
+description = "Implement the accepted design, one bead per task, one PR, gates green."
+type = "task"
+priority = 1
+labels = ["stage:coder"]
+needs = ["gate1"]
+
+[[steps]]
+id = "reviewer"
+title = "reviewer: review the PR for {{repo}}#{{issue}}"
+description = "Trace acceptance criteria to tests, run the gates read-only, verdict on the epic."
+type = "task"
+labels = ["stage:reviewer"]
+needs = ["coder"]
+
+[[steps]]
+id = "qa"
+title = "qa: verify the PR for {{repo}}#{{issue}}"
+description = "Re-run gates at head, mutation-kill behaviour tests, deliver the kill table."
+type = "task"
+labels = ["stage:qa"]
+needs = ["coder"]
+
+[[steps]]
+id = "security"
+title = "security: probe {{repo}}#{{issue}}"
+description = "Probe the sinks through real interfaces. Required for risk med/high or a sensitive diff."
+type = "task"
+labels = ["stage:security"]
+needs = ["coder"]
+
+[[steps]]
+id = "fold"
+title = "fold: one wave for {{repo}}#{{issue}}"
+description = "Batch all lane findings into one wave, dedupe, severity reconcile, RED first. Max two waves."
+type = "task"
+labels = ["stage:fold"]
+needs = ["reviewer", "qa", "security"]
+
+[[steps]]
+id = "gate2"
+title = "human gate 2: merge {{repo}}#{{issue}}"
+description = "Owner merges once the full battery is green."
+type = "gate"
+labels = ["stage:gate2"]
+needs = ["fold"]
+
+[steps.gate]
+type = "human"
+
+[[steps]]
+id = "docs"
+title = "docs: close out {{repo}}#{{issue}}"
+description = "Promote the record, update the changelog and docs, close the epic."
+type = "task"
+labels = ["stage:docs"]
+needs = ["gate2"]
