@@ -645,18 +645,22 @@ def test_an_absent_claude_md_still_lets_the_inventory_arm_abstain(tmp_path: Path
     assert checker.problems(tmp_path) == []
 
 
-def test_the_advisory_job_accepts_its_version_pin_and_names_the_hash_route() -> None:
-    """The install line is the same before and after #733; the comment is the
-    red. The pin and its accept travel together: a job that moves to the hash
-    route moves this arm with it."""
+def test_the_required_job_pins_its_install_and_names_the_hash_route() -> None:
+    """The arm moved with the job, as the #733 note said it would: the default
+    ruleset requires this check now (benchweave#748), so the install is the
+    hash route from the committed requirements file, and the comment names the
+    ruleset that requires it."""
     text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     steps = yaml.safe_load(text)["jobs"]["primitives-catalogue"]["steps"]
     assert [step["run"] for step in steps if "pip install" in step.get("run", "")] == [
-        "python3 -m pip install --quiet 'pyyaml==6.0.3'"
+        "python3 -m pip install --quiet --require-hashes -r requirements/ci-catalogue.txt"
     ]
+    requirements = (REPO / "requirements" / "ci-catalogue.txt").read_text(encoding="utf-8")
+    assert "pyyaml==6.0.3" in requirements
+    assert requirements.count("--hash=sha256:") == 29
     comment = re.search(r"^  primitives-catalogue:\n((?:    #[^\n]*\n)+)", text, re.MULTILINE)
     assert comment is not None, "the job has no comment under its header"
-    for expected in ("--require-hashes -r", "uv.lock", "accept"):
+    for expected in ("--require-hashes -r", "uv.lock", "23575539"):
         assert expected in comment[1], expected
 
 

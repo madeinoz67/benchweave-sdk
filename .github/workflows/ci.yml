@@ -421,17 +421,21 @@ jobs:
     # pinned install, still no uv sync and no project install. The named
     # residual (a listed decision record's currency: `.claude/deep-review/`
     # carries no supersession marker) is in the checker's docstring and the
-    # catalogue's own note. Advisory for now — no ruleset requires this job yet.
-    # The version pin is a deliberate accept while that holds; when a ruleset
-    # requires this job, the shape is a committed requirements file installed
-    # with `--require-hashes -r` — the 29 pyyaml 6.0.3 hashes `uv.lock` holds at
-    # 73d7e011.
+    # catalogue's own note. The default ruleset (23575539) requires this job
+    # (issue #748), so the install is hash-pinned with
+    # `--require-hashes -r requirements/ci-catalogue.txt` — the 29 pyyaml
+    # 6.0.3 hashes `uv.lock` holds at 73d7e011. Python is pinned to 3.13 (the
+    # lock's resolution target) so one of those wheel hashes always matches
+    # and the sdist is never built.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
       - name: Install the YAML loader the catalogue check needs
-        run: python3 -m pip install --quiet 'pyyaml==6.0.3'
+        run: python3 -m pip install --quiet --require-hashes -r requirements/ci-catalogue.txt
       - name: Check the primitives catalogue
         run: python3 scripts/check_primitives_catalogue.py
 
