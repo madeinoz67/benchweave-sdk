@@ -146,3 +146,15 @@ entries:
       - docs/internal/invariants.md
     adrs:
       - .claude/deep-review/2026-10-22-issue535-publish-lane-locked.md
+
+  - id: proof-required-check-748
+    group: proof
+    name: Required-check proof
+    summary: >-
+      Temporary entry for issue #748 AC-2. Its roots path does not exist, so
+      the primitives-catalogue check must go red and the merge must be refused.
+    roots:
+      - src/does-not-exist-748/
+    code: []
+    docs: []
+    adrs: []
