@@ -1,5 +1,7 @@
-# pyyaml for the primitives-catalogue check (issue #748).
-# Every hash is the one uv.lock holds for pyyaml 6.0.3. Install with
+# pyyaml 6.0.4 for the primitives-catalogue check (issue #748). The 75 sha256
+# hashes below are the digests PyPI publishes for that release. uv.lock pins
+# the same release, and every hash it holds for pyyaml is among these.
+# Install with
 # python3 -m pip install --require-hashes -r requirements/ci-catalogue.txt
 pyyaml==6.0.4 \
     --hash=sha256:070c22b6f490d6cc30912be9fb9ab1af9c752769b39b53616f6510c3f038ee6a \

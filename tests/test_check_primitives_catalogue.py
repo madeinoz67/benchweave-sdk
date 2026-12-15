@@ -656,8 +656,9 @@ def test_the_required_job_pins_its_install_and_names_the_hash_route() -> None:
         "python3 -m pip install --quiet --require-hashes -r requirements/ci-catalogue.txt"
     ]
     requirements = (REPO / "requirements" / "ci-catalogue.txt").read_text(encoding="utf-8")
-    assert "pyyaml==6.0.3" in requirements
-    assert requirements.count("--hash=sha256:") == 29
+    # Both values move with the requirements file, its header and the job's ci.yml comment.
+    assert "pyyaml==6.0.4" in requirements
+    assert requirements.count("--hash=sha256:") == 75
     comment = re.search(r"^  primitives-catalogue:\n((?:    #[^\n]*\n)+)", text, re.MULTILINE)
     assert comment is not None, "the job has no comment under its header"
     for expected in ("--require-hashes -r", "uv.lock", "23575539"):
