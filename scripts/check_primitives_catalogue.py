@@ -250,13 +250,14 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 
 
 #: The classes each standard tag's constructor raises when a scalar's text cannot fill the
-#: tag, in PyYAML 6.0.3, the version the ``primitives-catalogue`` CI job installs. Measured
-#: through the plain loader on Python 3.13, 3.14 and 3.15: these classes and no other. One
-#: row per tag, and only the classes that tag raises. An empty text raises ``IndexError``
-#: under ``int`` and ``float``; a text that is no number raises ``ValueError`` under both; a
-#: text that is no bool raises ``KeyError``; and a text that is no timestamp raises
-#: ``AttributeError``, or ``ValueError`` when a part is out of range. No class is caught
-#: under a tag that does not raise it.
+#: tag. Measured through the plain loader in PyYAML 6.0.4, on Python 3.13, 3.14 and 3.15:
+#: these classes and no other. The ``primitives-catalogue`` CI job runs the checker on the
+#: PyYAML that ``requirements/ci-catalogue.txt`` pins, so measure the table again when that
+#: pin moves. One row per tag, and only the classes that tag raises. An empty text raises
+#: ``IndexError`` under ``int`` and ``float``; a text that is no number raises ``ValueError``
+#: under both; a text that is no bool raises ``KeyError``; and a text that is no timestamp
+#: raises ``AttributeError``, or ``ValueError`` when a part is out of range. No class is
+#: caught under a tag that does not raise it.
 _UNFILLABLE: dict[str, tuple[type[Exception], ...]] = {
     "tag:yaml.org,2002:int": (ValueError, IndexError),
     "tag:yaml.org,2002:float": (ValueError, IndexError),
